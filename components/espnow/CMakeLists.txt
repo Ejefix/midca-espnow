@@ -17,5 +17,6 @@ idf_component_register(
         spiffs
         freertos
         esp_timer
+    PRIV_REQUIRES
         ed25519
 )
