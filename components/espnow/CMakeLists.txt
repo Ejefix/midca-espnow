@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS
         "src/espnow.cpp"
+        "src/espnow_result.cpp"
         "src/esp_now_link.cpp"
         "src/manager_esp_now.cpp"
         "src/manager_channel_scan.cpp"
