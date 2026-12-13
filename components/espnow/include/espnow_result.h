@@ -18,7 +18,8 @@ enum class EspNowInitResult : uint8_t
     EspNowPeerFailed,  // failed to add a peer
     EspNowSendFailed,  // failed to send a frame
     CoreError,          // invalid core (only 0 or 1)
-    InitError
+    InitError,
+    StorageFailed       // whitelist storage (NVS) is not available
 };
 
 /* Error text for logs. */

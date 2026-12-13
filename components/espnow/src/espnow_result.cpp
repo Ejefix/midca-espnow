@@ -24,6 +24,10 @@ const char *espNowInitResultText(EspNowInitResult result)
         return "EspNowSendFailed";
     case EspNowInitResult::CoreError:
         return "CoreError";
+    case EspNowInitResult::InitError:
+        return "InitError";
+    case EspNowInitResult::StorageFailed:
+        return "StorageFailed";
     default:
         return "Unknown";
     }

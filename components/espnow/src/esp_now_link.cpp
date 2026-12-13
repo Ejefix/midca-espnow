@@ -71,7 +71,13 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
         return EspNowInitResult::WifiNetifFailed;                             // Возвращаем ошибку сетевого интерфейса
     }
 
-    esp_netif_create_default_wifi_sta(); // Создаём интерфейс Wi-Fi STA
+    esp_netif_t *staNetif = esp_netif_create_default_wifi_sta(); // Создаём интерфейс Wi-Fi STA
+
+    if (staNetif == nullptr)
+    {
+        std::printf("[ESPNOW] esp_netif_create_default_wifi_sta: null\n");
+        return EspNowInitResult::WifiNetifFailed;
+    }
 
     wifi_init_config_t wifiCfg = WIFI_INIT_CONFIG_DEFAULT(); // Получаем стандартную конфигурацию Wi-Fi
     err = esp_wifi_init(&wifiCfg);                           // Инициализируем Wi-Fi
@@ -82,7 +88,13 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
         return EspNowInitResult::WifiInitFailed;                                 // Возвращаем ошибку Wi-Fi
     }
 
-    esp_wifi_set_storage(WIFI_STORAGE_RAM); // Храним настройки Wi-Fi только в оперативной памяти
+    err = esp_wifi_set_storage(WIFI_STORAGE_RAM); // Храним настройки Wi-Fi только в оперативной памяти
+
+    if (err != ESP_OK)
+    {
+        std::printf("[ESPNOW] esp_wifi_set_storage: %s\n", esp_err_to_name(err));
+        return EspNowInitResult::WifiInitFailed;
+    }
 
     err = esp_wifi_set_mode(WIFI_MODE_STA); // Устанавливаем режим станции
 
@@ -103,7 +115,15 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
     err = esp_wifi_set_channel(kDefaultChannel, WIFI_SECOND_CHAN_NONE); // Устанавливаем канал ESP-NOW
 
     // Следим за подключением к точке доступа: от этого зависит источник канала.
-    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &EspNowLink::onWifiEvent, this);
+    err = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &EspNowLink::onWifiEvent, this);
+
+    if (err != ESP_OK)
+    {
+        std::printf("[ESPNOW] esp_event_handler_register: %s\n", esp_err_to_name(err));
+        esp_wifi_stop();
+        esp_wifi_deinit();
+        return EspNowInitResult::WifiNetifFailed;
+    }
 
     if (err != ESP_OK) // Проверяем результат установки канала
     {

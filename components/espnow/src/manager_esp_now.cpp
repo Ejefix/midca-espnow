@@ -3,7 +3,11 @@
 #include <cstring>
 #include "esp_mac.h"
 #include "esp_random.h"
-#include "esp_spiffs.h"
+#include <cstdlib>
+#include <vector>
+
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "ed25519_api.h"
 
 namespace
@@ -22,10 +26,21 @@ namespace
         return buf;
     }
 
-    // Файл белого списка на разделе spiffs.
-    constexpr const char *kWhitelistPath = "/spiffs/whitelistEspNow.bin";
-    constexpr uint8_t kWhitelistMagic[4] = {'W', 'L', 'S', 'T'};
-    constexpr uint8_t kWhitelistVersion = 1;
+    /* Белый список хранится в NVS (namespace "espnow", ключ "whitelist"):
+     * NVS есть в любой сборке, а SPIFFS-раздела на 2 МБ может не быть.
+     *
+     * Потеря белого списка — недопустимое состояние. Функции, из которых
+     * это происходит, не могут вернуть ошибку (void/bool), поэтому
+     * прошивка аварийно останавливается. */
+    constexpr const char *kWlNamespace = "espnow";
+    constexpr const char *kWlKey = "whitelist";
+
+    [[noreturn]] void fatalStorage(const char *what)
+    {
+        printf("[ESPNOW] FATAL: %s\n", what);
+        fflush(stdout);
+        abort();
+    }
 } // namespace
 EspNowInitResult ManagerEspNow::init(int core) // Инициализация менеджера
 {
@@ -48,7 +63,11 @@ EspNowInitResult ManagerEspNow::init(int core) // Инициализация м�
                static_cast<unsigned>(link.channel()));
     }
 
-    loadWhitelist();              // Загружаем белый список из файла
+    if (!loadWhitelist())
+    {
+        printf("[ESPNOW] whitelist: не удалось прочитать из NVS\n");
+        return EspNowInitResult::StorageFailed;
+    }
     if (answer == EspNowInitResult::Ok) // Проверяем результат
     {
         BaseType_t result = xTaskCreatePinnedToCore( // Создаём задачу
@@ -260,7 +279,10 @@ void ManagerEspNow::onDiscoveryRequest(const ReceivedFrame &packet, uint32_t id)
     char from[18]{};
     printf("[ESPNOW %u.%03u] RX  скан: запрос кто рядом от %s, отвечаем\n",
            ms / 1000, ms % 1000, macText(packet.srcMac, from));
-    link.send(data);
+    if (!link.send(data))
+    {
+        printf("[ESPNOW] ответ на скан не отправлен\n");
+    }
 }
 
 void ManagerEspNow::onRegisterRequest(const ReceivedFrame &packet, uint32_t id) // Регистрация
@@ -290,9 +312,12 @@ void ManagerEspNow::onRegisterRequest(const ReceivedFrame &packet, uint32_t id) 
         return;
     }
 
-    if (whitelist.insert(mac).second) // Новый MAC — сразу на диск
+    if (whitelist.insert(mac).second) // Новый MAC — сразу в NVS
     {
-        saveWhitelist();
+        if (!saveWhitelist())
+        {
+            fatalStorage("onRegisterRequest(): не удалось сохранить белый список");
+        }
     }
 
     printf("[ESPNOW %u.%03u] RX регистрация: запрос от %s, подпись OK, whitelist: %zu адресов\n",
@@ -302,7 +327,10 @@ void ManagerEspNow::onRegisterRequest(const ReceivedFrame &packet, uint32_t id) 
 
     if (link.isReady() && !data.empty())
     {
-        link.send(data);
+        if (!link.send(data))
+        {
+            printf("[ESPNOW] ответ на регистрацию не отправлен\n");
+        }
     }
 }
 
@@ -450,7 +478,13 @@ EspNowInitResult ManagerEspNow::registerESP()
 void ManagerEspNow::clear_whitelist()
 {
     whitelist.clear();
-    saveWhitelist();
+
+    if (!saveWhitelist())
+    {
+        fatalStorage("clear_whitelist(): не удалось сохранить пустой белый список");
+    }
+
+    printf("[ESPNOW] whitelist очищен\n");
 }
 
 uint64_t ManagerEspNow::get_mac_ESP() const
@@ -489,91 +523,99 @@ uint32_t ManagerEspNow::hashCommandId() const
     return hash;
 }
 
-bool ManagerEspNow::loadWhitelist() // Загружаем белый список из файла
+bool ManagerEspNow::loadWhitelist() // Читаем белый список из NVS
 {
-    if (!esp_spiffs_mounted("spiffs")) // Раздел монтируется в main.cpp до init()
+    nvs_handle_t handle{};
+    esp_err_t err = nvs_open(kWlNamespace, NVS_READONLY, &handle);
+
+    if (err == ESP_ERR_NVS_NOT_FOUND)
     {
-        printf("[ESPNOW] whitelist: раздел spiffs не смонтирован\n");
+        printf("[ESPNOW] whitelist: в NVS пусто, начинаем с пустого\n");
+        return true;
+    }
+    if (err != ESP_OK)
+    {
+        printf("[ESPNOW] whitelist: nvs_open: %s\n", esp_err_to_name(err));
         return false;
     }
 
-    FILE *file = std::fopen(kWhitelistPath, "rb");
+    size_t size = 0;
+    err = nvs_get_blob(handle, kWlKey, nullptr, &size);
 
-    if (file == nullptr)
+    if (err == ESP_ERR_NVS_NOT_FOUND)
     {
-        printf("[ESPNOW] whitelist: файла нет, начинаем с пустого\n");
-        return true; // Это не ошибка: список просто пустой
+        nvs_close(handle);
+        printf("[ESPNOW] whitelist: в NVS пусто, начинаем с пустого\n");
+        return true;
     }
-
-    uint8_t magic[4]{};
-    uint8_t version = 0;
-    uint16_t count = 0;
-
-    if (std::fread(magic, 1, sizeof(magic), file) != sizeof(magic) ||
-        std::memcmp(magic, kWhitelistMagic, sizeof(magic)) != 0 ||
-        std::fread(&version, 1, sizeof(version), file) != sizeof(version) ||
-        version != kWhitelistVersion ||
-        std::fread(&count, 1, sizeof(count), file) != sizeof(count))
+    if (err != ESP_OK)
     {
-        std::fclose(file);
-        printf("[ESPNOW] whitelist: файл повреждён, начинаем с пустого\n");
+        printf("[ESPNOW] whitelist: nvs_get_blob: %s\n", esp_err_to_name(err));
+        nvs_close(handle);
         return false;
     }
+
+    if ((size % sizeof(uint64_t)) != 0)
+    {
+        printf("[ESPNOW] whitelist: битый размер %u, начинаем с пустого\n",
+               static_cast<unsigned>(size));
+        nvs_close(handle);
+        whitelist.clear();
+        return true;
+    }
+
+    std::vector<uint64_t> macs(size / sizeof(uint64_t));
+
+    if (!macs.empty())
+    {
+        err = nvs_get_blob(handle, kWlKey, macs.data(), &size);
+        if (err != ESP_OK)
+        {
+            printf("[ESPNOW] whitelist: nvs_get_blob: %s\n", esp_err_to_name(err));
+            nvs_close(handle);
+            return false;
+        }
+    }
+
+    nvs_close(handle);
 
     whitelist.clear();
-
-    for (uint16_t i = 0; i < count; ++i)
+    for (uint64_t mac : macs)
     {
-        uint8_t bytes[6]{};
-
-        if (std::fread(bytes, 1, sizeof(bytes), file) != sizeof(bytes))
-        {
-            break; // Файл короче, чем обещал заголовок
-        }
-
-        uint64_t mac = 0;
-        std::memcpy(&mac, bytes, sizeof(bytes));
         whitelist.insert(mac);
     }
 
-    std::fclose(file);
-
-    printf("[ESPNOW] whitelist загружен: %zu адресов\n", whitelist.size());
+    printf("[ESPNOW] whitelist загружен из NVS: %zu адресов\n", whitelist.size());
     return true;
 }
 
-bool ManagerEspNow::saveWhitelist() // Сохраняем белый список в файл
+bool ManagerEspNow::saveWhitelist() // Пишем белый список в NVS
 {
-    if (!esp_spiffs_mounted("spiffs")) // Раздел монтируется в main.cpp до init()
+    nvs_handle_t handle{};
+    esp_err_t err = nvs_open(kWlNamespace, NVS_READWRITE, &handle);
+
+    if (err != ESP_OK)
     {
-        printf("[ESPNOW] whitelist: раздел spiffs не смонтирован\n");
+        printf("[ESPNOW] whitelist: nvs_open: %s\n", esp_err_to_name(err));
         return false;
     }
 
-    FILE *file = std::fopen(kWhitelistPath, "wb");
+    const std::vector<uint64_t> macs(whitelist.begin(), whitelist.end());
 
-    if (file == nullptr)
+    err = nvs_set_blob(handle, kWlKey, macs.data(), macs.size() * sizeof(uint64_t));
+    if (err == ESP_OK)
     {
-        printf("[ESPNOW] whitelist: не удалось открыть файл на запись\n");
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+
+    if (err != ESP_OK)
+    {
+        printf("[ESPNOW] whitelist: запись в NVS: %s\n", esp_err_to_name(err));
         return false;
     }
 
-    const uint16_t count = static_cast<uint16_t>(whitelist.size());
-
-    std::fwrite(kWhitelistMagic, 1, sizeof(kWhitelistMagic), file);
-    std::fwrite(&kWhitelistVersion, 1, sizeof(kWhitelistVersion), file);
-    std::fwrite(&count, 1, sizeof(count), file);
-
-    for (uint64_t mac : whitelist)
-    {
-        uint8_t bytes[6]{};
-        std::memcpy(bytes, &mac, sizeof(bytes)); // Те же 6 байт, что пришли по эфиру
-        std::fwrite(bytes, 1, sizeof(bytes), file);
-    }
-
-    std::fclose(file);
-
-    printf("[ESPNOW] whitelist сохранён: %zu адресов\n", whitelist.size());
+    printf("[ESPNOW] whitelist сохранён в NVS: %zu адресов\n", whitelist.size());
     return true;
 }
 

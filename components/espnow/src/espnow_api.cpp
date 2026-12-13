@@ -1,5 +1,8 @@
 #include "espnow_api.h"
 
+#include <cstdio>
+#include <cstdlib>
+
 #include "manager_esp_now.h"
 
 /*
@@ -10,7 +13,26 @@
 namespace
 {
     // Единственный экземпляр менеджера ESP-NOW.
-    ManagerEspNow *gEspNow;
+    ManagerEspNow *gEspNow = nullptr;
+
+    /*
+     * Программная ошибка: API вызван до init(). Такого билда быть не должно,
+     * поэтому не возвращаем «ошибку», а останавливаем прошивку.
+     */
+    [[noreturn]] void fatalNotInitialized(const char *function)
+    {
+        std::printf("[ESPNOW] FATAL: %s() called before espnowAPI::init()\n", function);
+        std::fflush(stdout);
+        std::abort();
+    }
+
+    void requireInitialized(const char *function)
+    {
+        if (gEspNow == nullptr)
+        {
+            fatalNotInitialized(function);
+        }
+    }
 } // namespace
 
 namespace espnowAPI
@@ -19,49 +41,45 @@ namespace espnowAPI
     {
         if (gEspNow != nullptr)
         {
-            delete gEspNow; // остановит задачу и удалит strip
+            delete gEspNow; // остановит задачи и освободит ресурсы
             gEspNow = nullptr;
         }
-        gEspNow = new ManagerEspNow{};
-        return gEspNow->init(core);
-    }
 
-    EspNowInitResult begin()
-    {
-        if (gEspNow == nullptr)
+        gEspNow = new ManagerEspNow{};
+
+        const EspNowInitResult result = gEspNow->init(core);
+        if (result != EspNowInitResult::Ok)
         {
-            return EspNowInitResult::InitError;
+            // Неудачный init не должен оставлять «полуживой» объект: следующий
+            // вызов API обязан упасть, а не работать с мусором.
+            delete gEspNow;
+            gEspNow = nullptr;
         }
 
+        return result;
+    }
+
+    void begin()
+    {
+        requireInitialized("espnowAPI::begin");
         gEspNow->begin();
-        return EspNowInitResult::Ok;
     }
 
     EspNowInitResult registerESP()
     {
-        if (gEspNow)
-            return gEspNow->registerESP();
-        return EspNowInitResult::InitError;
+        requireInitialized("espnowAPI::registerESP");
+        return gEspNow->registerESP();
     }
 
-    EspNowInitResult clearWhitelist()
+    void clearWhitelist()
     {
-        if (gEspNow == nullptr)
-        {
-            return EspNowInitResult::InitError;
-        }
-
+        requireInitialized("espnowAPI::clearWhitelist");
         gEspNow->clear_whitelist();
-        return EspNowInitResult::Ok;
     }
-    EspNowInitResult scanChannels()
-    {
-        if (gEspNow == nullptr)
-        {
-            return EspNowInitResult::InitError;
-        }
 
+    void scanChannels()
+    {
+        requireInitialized("espnowAPI::scanChannels");
         gEspNow->scanChannels();
-        return EspNowInitResult::Ok;
     }
 } // namespace espnowAPI
