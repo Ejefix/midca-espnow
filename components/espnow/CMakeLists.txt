@@ -1,0 +1,21 @@
+idf_component_register(
+    SRCS
+        "src/espnow.cpp"
+        "src/esp_now_link.cpp"
+        "src/manager_esp_now.cpp"
+        "src/manager_channel_scan.cpp"
+        "src/network_command_builder.cpp"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        esp_wifi
+        esp_event
+        esp_netif
+        esp_hw_support
+        esp_system
+        nvs_flash
+        spiffs
+        freertos
+        esp_timer
+        ed25519
+)

@@ -1,0 +1,5 @@
+# Чип: ESP32-S3.
+CONFIG_IDF_TARGET="esp32s3"
+
+# Консоль — встроенный USB-Serial-JTAG (нативная USB-плата).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

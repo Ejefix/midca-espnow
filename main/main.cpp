@@ -1,0 +1,79 @@
+#include "espnow.h"
+#include "ed25519.h"
+
+#include <cstdio>
+
+#include "esp_mac.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+/*
+ * Точка входа отдельного проекта ESP-NOW.
+ *
+ * При старте проверяем, что вшитая подпись производителя соответствует MAC
+ * ЭТОЙ платы. Если подписи нет или она не сходится — значит прошивка собрана
+ * или прошита под другое устройство: печатаем ALERT и останавливаемся.
+ */
+
+namespace
+{
+    // Свой deviceId: MAC как uint64 (little-endian), как в get_mac_ESP().
+    uint64_t ownDeviceId()
+    {
+        uint64_t mac = 0;
+        esp_efuse_mac_get_default(reinterpret_cast<uint8_t *>(&mac));
+        return mac;
+    }
+} // namespace
+
+extern "C" void app_main(void)
+{
+    const uint64_t ownId = ownDeviceId();
+
+    uint8_t sig[ed25519::kSignatureSize];
+
+    if (!ed25519::signature(sig))
+    {
+        std::printf("\n[ALERT] подпись производителя отсутствует!\n");
+        std::printf("[ALERT] прошивка не для этого устройства — останавливаюсь.\n");
+        std::fflush(stdout);
+
+        for (;;)
+        {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+
+    if (!ed25519::verify(ownId, sig))
+    {
+        std::printf("\n[ALERT] подпись НЕ соответствует этой плате!\n");
+        std::printf("[ALERT] deviceId = %llu\n", static_cast<unsigned long long>(ownId));
+        std::printf("[ALERT] прошивка собрана/прошита под другое устройство — останавливаюсь.\n");
+        std::fflush(stdout);
+
+        for (;;)
+        {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+
+    std::printf("[SIG] подпись верна для этой платы (deviceId = %llu)\n",
+                static_cast<unsigned long long>(ownId));
+
+    if (!espnow::init())
+    {
+        std::printf("[ALERT] ESP-NOW не инициализировался — останавливаюсь.\n");
+        std::fflush(stdout);
+
+        for (;;)
+        {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+
+    for (;;)
+    {
+        espnow::begin();
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
