@@ -4,11 +4,6 @@
 
 Part of the [MIDCA](https://midca.by/en/) project — open components of the MIDCA control system.
 
-A standalone ESP-IDF (ESP32-S3) project with a reusable `espnow` component:
-the ESP-NOW link, a manager (registration + whitelist), a channel scanner and a
-command builder. At boot the firmware checks that the baked manufacturer
-signature matches this board's MAC.
-
 ## Features
 
 - `espnow::init(core)` — bring up Wi-Fi STA + ESP-NOW on the given core (0 or 1).
