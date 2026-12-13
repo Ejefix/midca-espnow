@@ -2,6 +2,8 @@
 
 **English** | [Русский](README.ru.md)
 
+Part of the [MIDCA](https://midca.by/en/) project — open components of the MIDCA control system.
+
 A standalone ESP-IDF (ESP32-S3) project with a reusable `espnow` component:
 the ESP-NOW link, a manager (registration + whitelist), a channel scanner and a
 command builder. At boot the firmware checks that the baked manufacturer
