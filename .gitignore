@@ -19,3 +19,6 @@ sdkconfig.bak-*
 sdkconfig.defaults.bak-*
 *.bak-*
 *.log
+
+# Ключи производителя (открытый нужен для сборки, в git не кладём).
+certs/

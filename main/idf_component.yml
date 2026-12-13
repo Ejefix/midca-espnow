@@ -1,0 +1,9 @@
+# Components are pulled from GitHub by the IDF component manager.
+# Nothing here points at a local directory.
+dependencies:
+  idf: ">=6.0"
+
+  ed25519:
+    git: https://github.com/Ejefix/ed25519-esp32.git
+    path: components/ed25519
+    version: "main"
