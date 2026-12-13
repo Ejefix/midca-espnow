@@ -17,7 +17,7 @@
 class ManagerEspNow // Менеджер сети ESP-NOW
 {
 public:
-    EspNowInitResult init(int core  = 0); // Инициализация менеджера
+    EspNowInitResult init(int core ); // Инициализация менеджера
     void begin();      // Обработка принятых пакетов (диспетчер команд)
 
     EspNowInitResult registerESP();

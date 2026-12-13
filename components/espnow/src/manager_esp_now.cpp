@@ -23,7 +23,7 @@ namespace
     }
 
     // Файл белого списка на разделе spiffs.
-    constexpr const char *kWhitelistPath = "/spiffs/whitelist.bin";
+    constexpr const char *kWhitelistPath = "/spiffs/whitelistEspNow.bin";
     constexpr uint8_t kWhitelistMagic[4] = {'W', 'L', 'S', 'T'};
     constexpr uint8_t kWhitelistVersion = 1;
 } // namespace
@@ -280,7 +280,7 @@ void ManagerEspNow::onRegisterRequest(const ReceivedFrame &packet, uint32_t id) 
     const unsigned ms = uptimeMs();
     char from[18]{};
 
-    if (!ed25519::verify(mac, signature)) // Чужая подпись
+    if (ed25519::verify(mac, signature) != Ed25519Result::Ok) // Чужая подпись
     {
         printf("[NET %u.%03u] RX  регистрация: запрос от %s, подпись НЕВЕРНА, игнорируем\n",
                ms / 1000, ms % 1000, macText(packet.srcMac, from));

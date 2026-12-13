@@ -60,7 +60,7 @@ std::vector<uint8_t> NetworkCommandBuilder::discoveryRequest(uint32_t id) // З�
 std::vector<uint8_t> NetworkCommandBuilder::registerRequest(uint32_t id) // Запрос регистрации
 {
     uint8_t signature[64]; 
-    if(! ed25519::signature(signature))
+    if (ed25519::signature(signature) != Ed25519Result::Ok)
     {
         return {};
     }

@@ -35,7 +35,7 @@ extern "C" void app_main(void)
 
     uint8_t sig[ed25519::kSignatureSize];
 
-    if (!ed25519::signature(sig))
+    if (ed25519::signature(sig) != Ed25519Result::Ok)
     {
         std::printf("\n[ALERT] подпись производителя отсутствует!\n");
         std::printf("[ALERT] прошивка не для этого устройства — останавливаюсь.\n");
@@ -47,7 +47,7 @@ extern "C" void app_main(void)
         }
     }
 
-    if (!ed25519::verify(ownId, sig))
+    if (ed25519::verify(ownId, sig) != Ed25519Result::Ok)
     {
         std::printf("\n[ALERT] подпись НЕ соответствует этой плате!\n");
         std::printf("[ALERT] deviceId = %llu\n", static_cast<unsigned long long>(ownId));
@@ -66,7 +66,7 @@ extern "C" void app_main(void)
     const EspNowInitResult net = espnow::init(kEspNowCore);
     if (net != EspNowInitResult::Ok)
     {
-        std::printf("[ALERT] ESP-NOW init failed: %s\n", espNowInitResultText(net));
+        std::printf("[ALERT] ESP-NOW init failed: \n");
         std::fflush(stdout);
 
         for (;;)
