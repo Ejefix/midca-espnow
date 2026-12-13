@@ -22,7 +22,7 @@ public:
 
     EspNowInitResult registerESP();
     void clear_whitelist();
-
+    void scanChannels();
 private:
     static void scanTask(void *arg);     // Задача периодического поиска
     static void registerTask(void *arg); // Задача регистарции
@@ -34,7 +34,7 @@ private:
      * Что делает: перебирает каналы и ищет устройства (логика будет описана
      * отдельно). Пока каркас.
      */
-    void scanChannels();
+    
     // --- разбор принятых кадров: begin() только диспетчер ---
     static constexpr size_t kHeaderSize = 1 + sizeof(uint32_t); // команда + id
     static constexpr size_t kPendingMax = 10;                   // сколько ID помним

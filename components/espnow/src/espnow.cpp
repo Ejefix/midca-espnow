@@ -34,4 +34,8 @@ namespace espnow
     {
         gEspNow.clear_whitelist();
     }
+    void scanChannels()
+    {
+        gEspNow.scanChannels();
+    }
 } // namespace espnow

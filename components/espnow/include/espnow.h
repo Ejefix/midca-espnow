@@ -29,4 +29,7 @@ namespace espnow
 
     /* Стереть белый список. */
     void clearWhitelist();
+
+    void scanChannels();
+    
 } // namespace espnow
