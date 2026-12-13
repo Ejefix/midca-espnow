@@ -37,8 +37,8 @@ extern "C" void app_main(void)
 
     if (ed25519::signature(sig) != Ed25519Result::Ok)
     {
-        std::printf("\n[ALERT] подпись производителя отсутствует!\n");
-        std::printf("[ALERT] прошивка не для этого устройства — останавливаюсь.\n");
+        std::printf("\n[ALERT ESPNOW] подпись производителя отсутствует!\n");
+        std::printf("[ALERT ESPNOW] прошивка не для этого устройства — останавливаюсь.\n");
         std::fflush(stdout);
 
         for (;;)
@@ -49,9 +49,9 @@ extern "C" void app_main(void)
 
     if (ed25519::verify(ownId, sig) != Ed25519Result::Ok)
     {
-        std::printf("\n[ALERT] подпись НЕ соответствует этой плате!\n");
-        std::printf("[ALERT] deviceId = %llu\n", static_cast<unsigned long long>(ownId));
-        std::printf("[ALERT] прошивка собрана/прошита под другое устройство — останавливаюсь.\n");
+        std::printf("\n[ALERT ESPNOW] подпись НЕ соответствует этой плате!\n");
+        std::printf("[ALERT ESPNOW] deviceId = %llu\n", static_cast<unsigned long long>(ownId));
+        std::printf("[ALERT ESPNOW] прошивка собрана/прошита под другое устройство — останавливаюсь.\n");
         std::fflush(stdout);
 
         for (;;)
@@ -60,13 +60,13 @@ extern "C" void app_main(void)
         }
     }
 
-    std::printf("[SIG] подпись верна для этой платы (deviceId = %llu)\n",
+    std::printf("[ESPNOW] подпись верна для этой платы (deviceId = %llu)\n",
                 static_cast<unsigned long long>(ownId));
 
     const EspNowInitResult net = espnow::init(kEspNowCore);
     if (net != EspNowInitResult::Ok)
     {
-        std::printf("[ALERT] ESP-NOW init failed: \n");
+        std::printf("[ALERT ESPNOW] ESP-NOW init failed: \n");
         std::fflush(stdout);
 
         for (;;)

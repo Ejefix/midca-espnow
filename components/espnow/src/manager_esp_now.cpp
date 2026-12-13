@@ -41,7 +41,7 @@ EspNowInitResult ManagerEspNow::init(int core) // Инициализация м�
     esp_read_mac(ownMac, ESP_MAC_WIFI_STA); // Получаем MAC Wi-Fi интерфейса
     {
         char own[18]{};
-        printf("[NET] мой MAC: %s (числ. %llu), канал %u\n",
+        printf("[ESPNOW] мой MAC: %s (числ. %llu), канал %u\n",
                macText(ownMac, own),
                static_cast<unsigned long long>(get_mac_ESP(ownMac)),
                static_cast<unsigned>(link.channel()));
@@ -62,7 +62,7 @@ EspNowInitResult ManagerEspNow::init(int core) // Инициализация м�
 
         if (result != pdPASS) // Проверяем создание задачи
         {
-            printf("[Network] Failed to create scan task!\n"); // Выводим ошибку
+            printf("[ESPNOW] Failed to create scan task!\n"); // Выводим ошибку
             return EspNowInitResult::EspNowInitFailed;               // Возвращаем ошибку
         }
     }
@@ -123,7 +123,7 @@ void ManagerEspNow::registerTask(void *arg)
     {
         if (self->set_default_channel())
         {
-            printf("[ManagerEspNow] TX регистрация: Текущий канал = %u\n", // Выводим текущий канал
+            printf("[ESPNOW] TX регистрация: Текущий канал = %u\n", // Выводим текущий канал
                    static_cast<unsigned>(self->link.channel()));           // Преобразуем канал для printf
             if (self->restartTask)
             {
@@ -135,7 +135,7 @@ void ManagerEspNow::registerTask(void *arg)
             if (self->link.isReady() && !data.empty())
             {
                 const unsigned ms = uptimeMs();
-                printf("[NET %u.%03u] TX  регистрация: запрос, req=%u\n",
+                printf("[ESPNOW %u.%03u] TX  регистрация: запрос, req=%u\n",
                        ms / 1000, ms % 1000, static_cast<unsigned>(id));
                 if (self->link.send(data))
                 {
@@ -184,7 +184,7 @@ void ManagerEspNow::scanChannels() // Сканирование каналов
 
     if (result != pdPASS) // Проверяем создание задачи
     {
-        printf("[Network] Failed to create scanChannels!\n"); // Выводим ошибку
+        printf("[ESPNOW] Failed to create scanChannels!\n"); // Выводим ошибку
         return;                                               // Возвращаем ошибку
     }
 }
@@ -220,7 +220,7 @@ void ManagerEspNow::begin() // Диспетчер принятых кадров
         case static_cast<uint8_t>(NetworkCommand::RegisterRequest):
             if (isWhitelist(packet.srcMac)) // Уже зарегистрирован — внутрь не заходим
             {
-                printf("[NET]  MAC уже в whitelist\n");
+                printf("[ESPNOW]  MAC уже в whitelist\n");
             }
             else
             {
@@ -255,7 +255,7 @@ void ManagerEspNow::onDiscoveryRequest(const ReceivedFrame &packet, uint32_t id)
 
     const unsigned ms = uptimeMs();
     char from[18]{};
-    printf("[NET %u.%03u] RX  скан: запрос кто рядом от %s, отвечаем\n",
+    printf("[ESPNOW %u.%03u] RX  скан: запрос кто рядом от %s, отвечаем\n",
            ms / 1000, ms % 1000, macText(packet.srcMac, from));
     link.send(data);
 }
@@ -282,7 +282,7 @@ void ManagerEspNow::onRegisterRequest(const ReceivedFrame &packet, uint32_t id) 
 
     if (ed25519::verify(mac, signature) != Ed25519Result::Ok) // Чужая подпись
     {
-        printf("[NET %u.%03u] RX  регистрация: запрос от %s, подпись НЕВЕРНА, игнорируем\n",
+        printf("[ESPNOW %u.%03u] RX  регистрация: запрос от %s, подпись НЕВЕРНА, игнорируем\n",
                ms / 1000, ms % 1000, macText(packet.srcMac, from));
         return;
     }
@@ -292,7 +292,7 @@ void ManagerEspNow::onRegisterRequest(const ReceivedFrame &packet, uint32_t id) 
         saveWhitelist();
     }
 
-    printf("[NET %u.%03u] RX регистрация: запрос от %s, подпись OK, whitelist: %zu адресов\n",
+    printf("[ESPNOW %u.%03u] RX регистрация: запрос от %s, подпись OK, whitelist: %zu адресов\n",
            ms / 1000, ms % 1000, macText(packet.srcMac, from), whitelist.size());
 
     auto data = NetworkCommandBuilder::answer(NetworkCommand::RegisterResponse, id, link.channel(), link.channelSource());
@@ -322,7 +322,7 @@ void ManagerEspNow::onDiscoveryResponse(const ReceivedFrame &packet, uint32_t id
 
     const unsigned ms = uptimeMs();
     char from[18]{};
-    printf("[NET %u.%03u] RX  скан: ответ на запрос кто рядом от %s, канал = %u (%s), req = %u\n",
+    printf("[ESPNOW %u.%03u] RX  скан: ответ на запрос кто рядом от %s, канал = %u (%s), req = %u\n",
            ms / 1000, ms % 1000, macText(packet.srcMac, from),
            static_cast<unsigned>(channel),
            source == ChannelSource::AccessPoint ? "от роутера" : "по умолчанию",
@@ -346,7 +346,7 @@ void ManagerEspNow::onRegisterResponse(const ReceivedFrame &packet, uint32_t id)
 
     const unsigned ms = uptimeMs();
     char from[18]{};
-    printf("[NET %u.%03u] RX  регистрация: %s подтвердил наш запрос, req=%u\n",
+    printf("[ESPNOW %u.%03u] RX  регистрация: %s подтвердил наш запрос, req=%u\n",
            ms / 1000, ms % 1000, macText(packet.srcMac, from), static_cast<unsigned>(id));
 }
 
@@ -370,7 +370,7 @@ void ManagerEspNow::sendDiscoveryRequest(ManagerEspNow *self)
     if (self->link.isReady() && !data.empty())
     {
         const unsigned ms = uptimeMs();
-        printf("[NET %u.%03u] TX  скан: ищем кто рядом, req=%u\n",
+        printf("[ESPNOW %u.%03u] TX  скан: ищем кто рядом, req=%u\n",
                ms / 1000, ms % 1000, static_cast<unsigned>(id));
         if (self->link.send(data))
         {
@@ -437,7 +437,7 @@ EspNowInitResult ManagerEspNow::registerESP()
 
     if (result != pdPASS) // Проверяем создание задачи
     {
-        printf("[Network] Failed to create scan task!\n"); // Выводим ошибку
+        printf("[ESPNOW] Failed to create scan task!\n"); // Выводим ошибку
         return EspNowInitResult::EspNowInitFailed;               // Возвращаем ошибку
     }
     registerESP_ = true;
@@ -490,7 +490,7 @@ bool ManagerEspNow::loadWhitelist() // Загружаем белый списо�
 {
     if (!esp_spiffs_mounted("spiffs")) // Раздел монтируется в main.cpp до init()
     {
-        printf("[NET] whitelist: раздел spiffs не смонтирован\n");
+        printf("[ESPNOW] whitelist: раздел spiffs не смонтирован\n");
         return false;
     }
 
@@ -498,7 +498,7 @@ bool ManagerEspNow::loadWhitelist() // Загружаем белый списо�
 
     if (file == nullptr)
     {
-        printf("[NET] whitelist: файла нет, начинаем с пустого\n");
+        printf("[ESPNOW] whitelist: файла нет, начинаем с пустого\n");
         return true; // Это не ошибка: список просто пустой
     }
 
@@ -513,7 +513,7 @@ bool ManagerEspNow::loadWhitelist() // Загружаем белый списо�
         std::fread(&count, 1, sizeof(count), file) != sizeof(count))
     {
         std::fclose(file);
-        printf("[NET] whitelist: файл повреждён, начинаем с пустого\n");
+        printf("[ESPNOW] whitelist: файл повреждён, начинаем с пустого\n");
         return false;
     }
 
@@ -535,7 +535,7 @@ bool ManagerEspNow::loadWhitelist() // Загружаем белый списо�
 
     std::fclose(file);
 
-    printf("[NET] whitelist загружен: %zu адресов\n", whitelist.size());
+    printf("[ESPNOW] whitelist загружен: %zu адресов\n", whitelist.size());
     return true;
 }
 
@@ -543,7 +543,7 @@ bool ManagerEspNow::saveWhitelist() // Сохраняем белый списо�
 {
     if (!esp_spiffs_mounted("spiffs")) // Раздел монтируется в main.cpp до init()
     {
-        printf("[NET] whitelist: раздел spiffs не смонтирован\n");
+        printf("[ESPNOW] whitelist: раздел spiffs не смонтирован\n");
         return false;
     }
 
@@ -551,7 +551,7 @@ bool ManagerEspNow::saveWhitelist() // Сохраняем белый списо�
 
     if (file == nullptr)
     {
-        printf("[NET] whitelist: не удалось открыть файл на запись\n");
+        printf("[ESPNOW] whitelist: не удалось открыть файл на запись\n");
         return false;
     }
 
@@ -570,6 +570,6 @@ bool ManagerEspNow::saveWhitelist() // Сохраняем белый списо�
 
     std::fclose(file);
 
-    printf("[NET] whitelist сохранён: %zu адресов\n", whitelist.size());
+    printf("[ESPNOW] whitelist сохранён: %zu адресов\n", whitelist.size());
     return true;
 }

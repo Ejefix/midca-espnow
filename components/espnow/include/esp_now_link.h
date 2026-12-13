@@ -109,7 +109,7 @@ public:
 private:
     // Канал Wi-Fi по умолчанию: должен совпадать с каналом контроллера.
     uint8_t kDefaultChannel = 7;
-    // Колбэк ESP-NOW: складывает принятый кадр в очередь.
+    // Колбэк [ESPNOW] складывает принятый кадр в очередь.
     static void onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int dataLen);
 
     // Колбэк Wi-Fi: следит за подключением к точке доступа.

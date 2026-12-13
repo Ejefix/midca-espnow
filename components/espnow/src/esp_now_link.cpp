@@ -13,7 +13,7 @@
 
 namespace
 {
-    // Broadcast-адрес ESP-NOW: кадр уходит всем в эфир.
+    // Broadcast-адрес [ESPNOW] кадр уходит всем в эфир.
     constexpr uint8_t kBroadcastMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 } // namespace
 EspNowLink *EspNowLink::instance{nullptr};
@@ -45,13 +45,13 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
     {
         if (nvs_flash_erase() != ESP_OK || nvs_flash_init() != ESP_OK) // Очищаем и повторно инициализируем NVS
         {
-            std::printf("ESP-NOW: NVS не инициализируется\n"); // Выводим ошибку
+            std::printf("[ESPNOW] NVS не инициализируется\n"); // Выводим ошибку
             return EspNowInitResult::WifiNvsFailed;                  // Возвращаем ошибку NVS
         }
     }
     else if (err != ESP_OK) // Проверяем остальные ошибки NVS
     {
-        std::printf("ESP-NOW: NVS: %s\n", esp_err_to_name(err)); // Выводим причину ошибки
+        std::printf("[ESPNOW] NVS: %s\n", esp_err_to_name(err)); // Выводим причину ошибки
         return EspNowInitResult::WifiNvsFailed;                        // Возвращаем ошибку NVS
     }
 
@@ -59,7 +59,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) // Проверяем результат инициализации
     {
-        std::printf("ESP-NOW: esp_netif_init: %s\n", esp_err_to_name(err)); // Выводим ошибку
+        std::printf("[ESPNOW] esp_netif_init: %s\n", esp_err_to_name(err)); // Выводим ошибку
         return EspNowInitResult::WifiNetifFailed;                                 // Возвращаем ошибку сетевого интерфейса
     }
 
@@ -67,7 +67,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) // Проверяем результат создания цикла
     {
-        std::printf("ESP-NOW: event loop: %s\n", esp_err_to_name(err)); // Выводим ошибку
+        std::printf("[ESPNOW] event loop: %s\n", esp_err_to_name(err)); // Выводим ошибку
         return EspNowInitResult::WifiNetifFailed;                             // Возвращаем ошибку сетевого интерфейса
     }
 
@@ -78,7 +78,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 
     if (err != ESP_OK) // Проверяем результат инициализации Wi-Fi
     {
-        std::printf("ESP-NOW: esp_wifi_init: %s\n", esp_err_to_name(err)); // Выводим ошибку
+        std::printf("[ESPNOW] esp_wifi_init: %s\n", esp_err_to_name(err)); // Выводим ошибку
         return EspNowInitResult::WifiInitFailed;                                 // Возвращаем ошибку Wi-Fi
     }
 
@@ -88,7 +88,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 
     if (err != ESP_OK) // Проверяем результат установки режима
     {
-        std::printf("ESP-NOW: esp_wifi_set_mode: %s\n", esp_err_to_name(err)); // Выводим ошибку
+        std::printf("[ESPNOW] esp_wifi_set_mode: %s\n", esp_err_to_name(err)); // Выводим ошибку
         return EspNowInitResult::WifiInitFailed;                                     // Возвращаем ошибку Wi-Fi
     }
 
@@ -96,7 +96,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 
     if (err != ESP_OK) // Проверяем результат запуска
     {
-        std::printf("ESP-NOW: esp_wifi_start: %s\n", esp_err_to_name(err)); // Выводим ошибку
+        std::printf("[ESPNOW] esp_wifi_start: %s\n", esp_err_to_name(err)); // Выводим ошибку
         return EspNowInitResult::WifiStartFailed;                                 // Возвращаем ошибку запуска
     }
 
@@ -107,7 +107,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 
     if (err != ESP_OK) // Проверяем результат установки канала
     {
-        std::printf("ESP-NOW: esp_wifi_set_channel(%u): %s\n", static_cast<unsigned>(kDefaultChannel), esp_err_to_name(err)); // Выводим ошибку
+        std::printf("[ESPNOW] esp_wifi_set_channel(%u): %s\n", static_cast<unsigned>(kDefaultChannel), esp_err_to_name(err)); // Выводим ошибку
         return EspNowInitResult::WifiChannelFailed;                                                                                 // Возвращаем ошибку канала
     }
 
@@ -115,7 +115,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 
     if (err != ESP_OK) // Проверяем результат инициализации ESP-NOW
     {
-        std::printf("ESP-NOW: esp_now_init: %s\n", esp_err_to_name(err)); // Выводим ошибку
+        std::printf("[ESPNOW] esp_now_init: %s\n", esp_err_to_name(err)); // Выводим ошибку
         return EspNowInitResult::EspNowInitFailed;                              // Возвращаем ошибку ESP-NOW
     }
 
@@ -129,7 +129,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 
     if (err != ESP_OK && err != ESP_ERR_ESPNOW_EXIST) // Проверяем результат регистрации
     {
-        std::printf("ESP-NOW: add broadcast peer: %s (%d)\n", esp_err_to_name(err), err); // Выводим ошибку
+        std::printf("[ESPNOW] add broadcast peer: %s (%d)\n", esp_err_to_name(err), err); // Выводим ошибку
         esp_now_deinit();                                                                 // Освобождаем ESP-NOW
         return EspNowInitResult::EspNowInitFailed;                                              // Возвращаем ошибку ESP-NOW
     }
@@ -139,7 +139,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 
     if (err != ESP_OK) // Проверяем результат регистрации callback
     {
-        std::printf("ESP-NOW: register callback: %s\n", esp_err_to_name(err)); // Выводим ошибку
+        std::printf("[ESPNOW] register callback: %s\n", esp_err_to_name(err)); // Выводим ошибку
         esp_now_deinit();                                                      // Освобождаем ESP-NOW
         instance = nullptr;                                                    // Сбрасываем указатель на объект
         return EspNowInitResult::EspNowInitFailed;                                   // Возвращаем ошибку ESP-NOW
@@ -147,7 +147,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 
     ready = true; // Отмечаем ESP-NOW как готовый
 
-    std::printf("ESP-NOW: готов, канал %u\n", static_cast<unsigned>(kDefaultChannel)); // Выводим сообщение об успехе
+    std::printf("[ESPNOW] готов, канал %u\n", static_cast<unsigned>(kDefaultChannel)); // Выводим сообщение об успехе
 
     return EspNowInitResult::Ok; // Возвращаем успешный результат
 }
@@ -217,7 +217,7 @@ bool EspNowLink::setChannel(uint8_t channel)
 
     if (channel < 1 || channel > 13) // Диапазон 2.4 ГГц
     {
-        std::printf("ESP-NOW: недопустимый канал %u\n", static_cast<unsigned>(channel));
+        std::printf("[ESPNOW] недопустимый канал %u\n", static_cast<unsigned>(channel));
         return false;
     }
 
@@ -231,7 +231,7 @@ bool EspNowLink::setChannel(uint8_t channel)
 
     if (staConnected) // Пока подключены к AP, канал задаёт роутер
     {
-        std::printf("ESP-NOW: канал задаёт AP, сначала disconnectFromAp()\n");
+        std::printf("[ESPNOW] канал задаёт AP, сначала disconnectFromAp()\n");
         return false;
     }
 
@@ -239,7 +239,7 @@ bool EspNowLink::setChannel(uint8_t channel)
 
     if (err != ESP_OK)
     {
-        std::printf("ESP-NOW: set_channel(%u): %s\n", static_cast<unsigned>(channel), esp_err_to_name(err));
+        std::printf("[ESPNOW] set_channel(%u): %s\n", static_cast<unsigned>(channel), esp_err_to_name(err));
         return false;
     }
 
@@ -262,7 +262,7 @@ bool EspNowLink::disconnectFromAp()
 
     if (err != ESP_OK && err != ESP_ERR_WIFI_NOT_CONNECT)
     {
-        std::printf("ESP-NOW: esp_wifi_disconnect: %s\n", esp_err_to_name(err));
+        std::printf("[ESPNOW] esp_wifi_disconnect: %s\n", esp_err_to_name(err));
         return false;
     }
 
@@ -291,7 +291,7 @@ bool EspNowLink::sendTo(const uint8_t *mac, const std::vector<uint8_t> &data) //
 
     if (err != ESP_OK) // Проверяем результат
     {
-        std::printf("[ESP-NOW] Send error: %s (%d)\n", esp_err_to_name(err), err); // Выводим причину
+        std::printf("[ESPNOW] Send error: %s (%d)\n", esp_err_to_name(err), err); // Выводим причину
         return false;                                                              // Сообщаем об ошибке
     }
 
