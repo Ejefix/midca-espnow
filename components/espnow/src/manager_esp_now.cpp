@@ -4,7 +4,7 @@
 #include "esp_mac.h"
 #include "esp_random.h"
 #include "esp_spiffs.h"
-#include "ed25519.h"
+#include "ed25519_api.h"
 
 namespace
 {
@@ -280,7 +280,7 @@ void ManagerEspNow::onRegisterRequest(const ReceivedFrame &packet, uint32_t id) 
     const unsigned ms = uptimeMs();
     char from[18]{};
 
-    if (ed25519::verify(mac, signature) != Ed25519Result::Ok) // Чужая подпись
+    if (ed25519API::verify(mac, signature) != Ed25519Result::Ok) // Чужая подпись
     {
         printf("[ESPNOW %u.%03u] RX  регистрация: запрос от %s, подпись НЕВЕРНА, игнорируем\n",
                ms / 1000, ms % 1000, macText(packet.srcMac, from));

@@ -6,12 +6,12 @@
 
 ## Возможности
 
-- `espnow::init(core)` — поднять Wi-Fi STA + ESP-NOW на указанном ядре (0 или 1).
-- `espnow::begin()` — разбирать принятые кадры (вызывать в цикле).
-- `espnow::registerESP()` — открыть окно регистрации.
-- `espnow::clearWhitelist()` — стереть белый список.
-- `espnow::scanChannels()` — сканировать каналы.
-- Самопроверка при старте: `ed25519::signature()` + `ed25519::verify(ownId, sig)`.
+- `espnowAPI::init(core)` — поднять Wi-Fi STA + ESP-NOW на указанном ядре (0 или 1).
+- `espnowAPI::begin()` — разбирать принятые кадры (вызывать в цикле).
+- `espnowAPI::registerESP()` — открыть окно регистрации.
+- `espnowAPI::clearWhitelist()` — стереть белый список.
+- `espnowAPI::scanChannels()` — сканировать каналы.
+- Самопроверка при старте: `ed25519API::signature()` + `ed25519API::verify(ownId, sig)`.
   При несовпадении печатает `[ALERT ESPNOW]` и останавливается — прошивка не для этой платы.
 
 ## Состав
@@ -21,7 +21,7 @@ ESP_NOW/
 ├── CMakeLists.txt                  проект (ESP-IDF)
 ├── components/espnow/              переиспользуемый компонент
 │   ├── include/
-│   │   ├── espnow.h                C++-фасад (namespace espnow)
+│   │   ├── espnow.h                C++-фасад (namespace espnowAPI)
 │   │   ├── esp_now_link.h
 │   │   ├── manager_esp_now.h
 │   │   ├── manager_channel_scan.h
@@ -34,7 +34,7 @@ ESP_NOW/
 ## API
 
 ```cpp
-namespace espnow
+namespace espnowAPI
 {
     EspNowInitResult init(int core);   // Wi-Fi STA + ESP-NOW на ядре 0/1
     void begin();                      // разобрать принятые кадры

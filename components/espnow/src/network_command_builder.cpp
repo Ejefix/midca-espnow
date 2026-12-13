@@ -1,7 +1,7 @@
 #include "network_command_builder.h"
 #include <cstring>
 #include <cstdio>
-#include "ed25519.h"
+#include "ed25519_api.h"
 
 std::vector<uint8_t> NetworkCommandBuilder::request(NetworkCommand cmd, uint32_t id)
 {
@@ -60,7 +60,7 @@ std::vector<uint8_t> NetworkCommandBuilder::discoveryRequest(uint32_t id) // З�
 std::vector<uint8_t> NetworkCommandBuilder::registerRequest(uint32_t id) // Запрос регистрации
 {
     uint8_t signature[64]; 
-    if (ed25519::signature(signature) != Ed25519Result::Ok)
+    if (ed25519API::signature(signature) != Ed25519Result::Ok)
     {
         return {};
     }

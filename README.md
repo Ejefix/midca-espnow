@@ -6,12 +6,12 @@ Part of the [MIDCA](https://midca.by/en/) project — open components of the MID
 
 ## Features
 
-- `espnow::init(core)` — bring up Wi-Fi STA + ESP-NOW on the given core (0 or 1).
-- `espnow::begin()` — process received frames (call in a loop).
-- `espnow::registerESP()` — open a registration window.
-- `espnow::clearWhitelist()` — erase the whitelist.
-- `espnow::scanChannels()` — scan channels.
-- Boot self-check: `ed25519::signature()` + `ed25519::verify(ownId, sig)`.
+- `espnowAPI::init(core)` — bring up Wi-Fi STA + ESP-NOW on the given core (0 or 1).
+- `espnowAPI::begin()` — process received frames (call in a loop).
+- `espnowAPI::registerESP()` — open a registration window.
+- `espnowAPI::clearWhitelist()` — erase the whitelist.
+- `espnowAPI::scanChannels()` — scan channels.
+- Boot self-check: `ed25519API::signature()` + `ed25519API::verify(ownId, sig)`.
   On mismatch it prints `[ALERT ESPNOW]` and stops — the firmware is for another board.
 
 ## Layout
@@ -21,7 +21,7 @@ ESP_NOW/
 ├── CMakeLists.txt                  project (ESP-IDF)
 ├── components/espnow/              the reusable component
 │   ├── include/
-│   │   ├── espnow.h                C++ facade (namespace espnow)
+│   │   ├── espnow.h                C++ facade (namespace espnowAPI)
 │   │   ├── esp_now_link.h
 │   │   ├── manager_esp_now.h
 │   │   ├── manager_channel_scan.h
@@ -34,7 +34,7 @@ ESP_NOW/
 ## API
 
 ```cpp
-namespace espnow
+namespace espnowAPI
 {
     EspNowInitResult init(int core);   // Wi-Fi STA + ESP-NOW on core 0/1
     void begin();                      // process received frames

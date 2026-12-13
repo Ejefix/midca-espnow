@@ -1,9 +1,9 @@
-#include "espnow.h"
+#include "espnow_api.h"
 
 #include "manager_esp_now.h"
 
 /*
- * Мост между C++-фасадом (namespace espnow) и классом ManagerEspNow.
+ * Мост между C++-фасадом (namespace espnowAPI) и классом ManagerEspNow.
  * Никакой логики здесь нет — только вызовы методов.
  */
 
@@ -13,7 +13,7 @@ namespace
     ManagerEspNow gEspNow;
 } // namespace
 
-namespace espnow
+namespace espnowAPI
 {
     EspNowInitResult init(int core)
     {
@@ -38,4 +38,4 @@ namespace espnow
     {
         gEspNow.scanChannels();
     }
-} // namespace espnow
+} // namespace espnowAPI

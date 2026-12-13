@@ -1,5 +1,5 @@
-#include "espnow.h"
-#include "ed25519.h"
+#include "espnow_api.h"
+#include "ed25519_api.h"
 
 #include <cstdio>
 
@@ -33,9 +33,9 @@ extern "C" void app_main(void)
 {
     const uint64_t ownId = ownDeviceId();
 
-    uint8_t sig[ed25519::kSignatureSize];
+    uint8_t sig[ed25519API::kSignatureSize];
 
-    if (ed25519::signature(sig) != Ed25519Result::Ok)
+    if (ed25519API::signature(sig) != Ed25519Result::Ok)
     {
         std::printf("\n[ALERT ESPNOW] подпись производителя отсутствует!\n");
         std::printf("[ALERT ESPNOW] прошивка не для этого устройства — останавливаюсь.\n");
@@ -47,7 +47,7 @@ extern "C" void app_main(void)
         }
     }
 
-    if (ed25519::verify(ownId, sig) != Ed25519Result::Ok)
+    if (ed25519API::verify(ownId, sig) != Ed25519Result::Ok)
     {
         std::printf("\n[ALERT ESPNOW] подпись НЕ соответствует этой плате!\n");
         std::printf("[ALERT ESPNOW] deviceId = %llu\n", static_cast<unsigned long long>(ownId));
@@ -63,7 +63,7 @@ extern "C" void app_main(void)
     std::printf("[ESPNOW] подпись верна для этой платы (deviceId = %llu)\n",
                 static_cast<unsigned long long>(ownId));
 
-    const EspNowInitResult net = espnow::init(kEspNowCore);
+    const EspNowInitResult net = espnowAPI::init(kEspNowCore);
     if (net != EspNowInitResult::Ok)
     {
         std::printf("[ALERT ESPNOW] ESP-NOW init failed: %s\n", espNowInitResultText(net));
@@ -79,7 +79,7 @@ extern "C" void app_main(void)
 
     for (;;)
     {
-        espnow::begin();
+        espnowAPI::begin();
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

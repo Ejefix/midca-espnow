@@ -12,7 +12,7 @@
  * Ровно то, что нужно прошивке: поднять связь, крутить begin() в цикле,
  * открыть регистрацию и стереть белый список.
  */
-namespace espnow
+namespace espnowAPI
 {
     /*
      * Поднять ESP-NOW (Wi-Fi STA + ESP-NOW) на указанном ядре.
@@ -32,4 +32,4 @@ namespace espnow
 
     void scanChannels();
     
-} // namespace espnow
+} // namespace espnowAPI
