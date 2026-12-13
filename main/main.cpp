@@ -66,7 +66,7 @@ extern "C" void app_main(void)
     const EspNowInitResult net = espnow::init(kEspNowCore);
     if (net != EspNowInitResult::Ok)
     {
-        std::printf("[ALERT ESPNOW] ESP-NOW init failed: \n");
+        std::printf("[ALERT ESPNOW] ESP-NOW init failed: %s\n", espNowInitResultText(net));
         std::fflush(stdout);
 
         for (;;)
@@ -74,6 +74,8 @@ extern "C" void app_main(void)
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
     }
+
+    std::printf("[ESPNOW] ready on core %d\n", kEspNowCore);
 
     for (;;)
     {
