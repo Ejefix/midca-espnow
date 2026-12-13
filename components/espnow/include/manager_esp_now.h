@@ -7,7 +7,7 @@
 #include "esp_now.h"
 #include "esp_event.h"
 #include "freertos/FreeRTOS.h"
-#include "init_result.h"
+#include "espnow_result.h"
 #include "network_command_builder.h"
 #include "esp_now_link.h"
 #include "manager_channel_scan.h"
@@ -17,10 +17,10 @@
 class ManagerEspNow // Менеджер сети ESP-NOW
 {
 public:
-    InitResult init(); // Инициализация менеджера
+    EspNowInitResult init(int core  = 0); // Инициализация менеджера
     void begin();      // Обработка принятых пакетов (диспетчер команд)
 
-    InitResult registerESP();
+    EspNowInitResult registerESP();
     void clear_whitelist();
 
 private:
@@ -73,4 +73,5 @@ private:
     bool restartTask{false};
     std::set<uint64_t> whitelist{};
     int interval_scanTask{60000};
+    int runCore{0}; // core for all manager tasks (set by init)
 };

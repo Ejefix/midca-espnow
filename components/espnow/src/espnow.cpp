@@ -15,9 +15,9 @@ namespace
 
 namespace espnow
 {
-    bool init()
+    bool init(int core)
     {
-        return gEspNow.init() == InitResult::Ok;
+        return gEspNow.init(core) == EspNowInitResult::Ok;
     }
 
     void begin()
@@ -27,7 +27,7 @@ namespace espnow
 
     bool registerESP()
     {
-        return gEspNow.registerESP() == InitResult::Ok;
+        return gEspNow.registerESP() == EspNowInitResult::Ok;
     }
 
     void clearWhitelist()

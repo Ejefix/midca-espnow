@@ -32,11 +32,11 @@ EspNowLink::~EspNowLink()
     esp_wifi_deinit();
     ready = false;
 }
-InitResult EspNowLink::init() // Инициализация ESP-NOW
+EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 {
     if (ready) // Проверяем, была ли уже выполнена инициализация
     {
-        return InitResult::Ok; // Возвращаем успешный результат
+        return EspNowInitResult::Ok; // Возвращаем успешный результат
     }
 
     esp_err_t err = nvs_flash_init(); // Инициализируем NVS
@@ -46,13 +46,13 @@ InitResult EspNowLink::init() // Инициализация ESP-NOW
         if (nvs_flash_erase() != ESP_OK || nvs_flash_init() != ESP_OK) // Очищаем и повторно инициализируем NVS
         {
             std::printf("ESP-NOW: NVS не инициализируется\n"); // Выводим ошибку
-            return InitResult::WifiNvsFailed;                  // Возвращаем ошибку NVS
+            return EspNowInitResult::WifiNvsFailed;                  // Возвращаем ошибку NVS
         }
     }
     else if (err != ESP_OK) // Проверяем остальные ошибки NVS
     {
         std::printf("ESP-NOW: NVS: %s\n", esp_err_to_name(err)); // Выводим причину ошибки
-        return InitResult::WifiNvsFailed;                        // Возвращаем ошибку NVS
+        return EspNowInitResult::WifiNvsFailed;                        // Возвращаем ошибку NVS
     }
 
     err = esp_netif_init(); // Инициализируем сетевой интерфейс
@@ -60,7 +60,7 @@ InitResult EspNowLink::init() // Инициализация ESP-NOW
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) // Проверяем результат инициализации
     {
         std::printf("ESP-NOW: esp_netif_init: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        return InitResult::WifiNetifFailed;                                 // Возвращаем ошибку сетевого интерфейса
+        return EspNowInitResult::WifiNetifFailed;                                 // Возвращаем ошибку сетевого интерфейса
     }
 
     err = esp_event_loop_create_default(); // Создаём цикл системных событий
@@ -68,7 +68,7 @@ InitResult EspNowLink::init() // Инициализация ESP-NOW
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) // Проверяем результат создания цикла
     {
         std::printf("ESP-NOW: event loop: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        return InitResult::WifiNetifFailed;                             // Возвращаем ошибку сетевого интерфейса
+        return EspNowInitResult::WifiNetifFailed;                             // Возвращаем ошибку сетевого интерфейса
     }
 
     esp_netif_create_default_wifi_sta(); // Создаём интерфейс Wi-Fi STA
@@ -79,7 +79,7 @@ InitResult EspNowLink::init() // Инициализация ESP-NOW
     if (err != ESP_OK) // Проверяем результат инициализации Wi-Fi
     {
         std::printf("ESP-NOW: esp_wifi_init: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        return InitResult::WifiInitFailed;                                 // Возвращаем ошибку Wi-Fi
+        return EspNowInitResult::WifiInitFailed;                                 // Возвращаем ошибку Wi-Fi
     }
 
     esp_wifi_set_storage(WIFI_STORAGE_RAM); // Храним настройки Wi-Fi только в оперативной памяти
@@ -89,7 +89,7 @@ InitResult EspNowLink::init() // Инициализация ESP-NOW
     if (err != ESP_OK) // Проверяем результат установки режима
     {
         std::printf("ESP-NOW: esp_wifi_set_mode: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        return InitResult::WifiInitFailed;                                     // Возвращаем ошибку Wi-Fi
+        return EspNowInitResult::WifiInitFailed;                                     // Возвращаем ошибку Wi-Fi
     }
 
     err = esp_wifi_start(); // Запускаем Wi-Fi
@@ -97,7 +97,7 @@ InitResult EspNowLink::init() // Инициализация ESP-NOW
     if (err != ESP_OK) // Проверяем результат запуска
     {
         std::printf("ESP-NOW: esp_wifi_start: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        return InitResult::WifiStartFailed;                                 // Возвращаем ошибку запуска
+        return EspNowInitResult::WifiStartFailed;                                 // Возвращаем ошибку запуска
     }
 
     err = esp_wifi_set_channel(kDefaultChannel, WIFI_SECOND_CHAN_NONE); // Устанавливаем канал ESP-NOW
@@ -108,7 +108,7 @@ InitResult EspNowLink::init() // Инициализация ESP-NOW
     if (err != ESP_OK) // Проверяем результат установки канала
     {
         std::printf("ESP-NOW: esp_wifi_set_channel(%u): %s\n", static_cast<unsigned>(kDefaultChannel), esp_err_to_name(err)); // Выводим ошибку
-        return InitResult::WifiChannelFailed;                                                                                 // Возвращаем ошибку канала
+        return EspNowInitResult::WifiChannelFailed;                                                                                 // Возвращаем ошибку канала
     }
 
     err = esp_now_init(); // Инициализируем ESP-NOW
@@ -116,7 +116,7 @@ InitResult EspNowLink::init() // Инициализация ESP-NOW
     if (err != ESP_OK) // Проверяем результат инициализации ESP-NOW
     {
         std::printf("ESP-NOW: esp_now_init: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        return InitResult::EspNowInitFailed;                              // Возвращаем ошибку ESP-NOW
+        return EspNowInitResult::EspNowInitFailed;                              // Возвращаем ошибку ESP-NOW
     }
 
     esp_now_peer_info_t peer{};                    // Создаём описание широковещательного получателя
@@ -131,7 +131,7 @@ InitResult EspNowLink::init() // Инициализация ESP-NOW
     {
         std::printf("ESP-NOW: add broadcast peer: %s (%d)\n", esp_err_to_name(err), err); // Выводим ошибку
         esp_now_deinit();                                                                 // Освобождаем ESP-NOW
-        return InitResult::EspNowInitFailed;                                              // Возвращаем ошибку ESP-NOW
+        return EspNowInitResult::EspNowInitFailed;                                              // Возвращаем ошибку ESP-NOW
     }
 
     instance = this;                                        // Сохраняем указатель на текущий объект
@@ -142,14 +142,14 @@ InitResult EspNowLink::init() // Инициализация ESP-NOW
         std::printf("ESP-NOW: register callback: %s\n", esp_err_to_name(err)); // Выводим ошибку
         esp_now_deinit();                                                      // Освобождаем ESP-NOW
         instance = nullptr;                                                    // Сбрасываем указатель на объект
-        return InitResult::EspNowInitFailed;                                   // Возвращаем ошибку ESP-NOW
+        return EspNowInitResult::EspNowInitFailed;                                   // Возвращаем ошибку ESP-NOW
     }
 
     ready = true; // Отмечаем ESP-NOW как готовый
 
     std::printf("ESP-NOW: готов, канал %u\n", static_cast<unsigned>(kDefaultChannel)); // Выводим сообщение об успехе
 
-    return InitResult::Ok; // Возвращаем успешный результат
+    return EspNowInitResult::Ok; // Возвращаем успешный результат
 }
 
 bool EspNowLink::isReady() const

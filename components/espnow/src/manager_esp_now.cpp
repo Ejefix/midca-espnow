@@ -27,8 +27,14 @@ namespace
     constexpr uint8_t kWhitelistMagic[4] = {'W', 'L', 'S', 'T'};
     constexpr uint8_t kWhitelistVersion = 1;
 } // namespace
-InitResult ManagerEspNow::init() // Инициализация менеджера
+EspNowInitResult ManagerEspNow::init(int core) // Инициализация менеджера
 {
+    if ((core != 0) && (core != 1))
+    {
+        return EspNowInitResult::CoreError;
+    }
+
+    runCore = core;
     auto answer = link.init(); // Инициализируем ESP-NOW
 
     // MAC нашего устройства
@@ -42,7 +48,7 @@ InitResult ManagerEspNow::init() // Инициализация менеджер�
     }
 
     loadWhitelist();              // Загружаем белый список из файла
-    if (answer == InitResult::Ok) // Проверяем результат
+    if (answer == EspNowInitResult::Ok) // Проверяем результат
     {
         BaseType_t result = xTaskCreatePinnedToCore( // Создаём задачу
             scanTask,                                // Функция задачи
@@ -51,13 +57,13 @@ InitResult ManagerEspNow::init() // Инициализация менеджер�
             this,                                    // Передаём объект
             1,                                       // Приоритет
             nullptr,                                 // Дескриптор
-            xPortGetCoreID()                         // Текущее ядро
+            runCore                         // Текущее ядро
         );
 
         if (result != pdPASS) // Проверяем создание задачи
         {
             printf("[Network] Failed to create scan task!\n"); // Выводим ошибку
-            return InitResult::EspNowInitFailed;               // Возвращаем ошибку
+            return EspNowInitResult::EspNowInitFailed;               // Возвращаем ошибку
         }
     }
     registrator.setScanAllowed(!link.isStaConnected());
@@ -173,7 +179,7 @@ void ManagerEspNow::scanChannels() // Сканирование каналов
         this,                                    // Передаём объект
         2,                                       // Приоритет
         nullptr,                                 // Дескриптор
-        xPortGetCoreID()                         // Текущее ядро
+        runCore                                  // Текущее ядро
     );
 
     if (result != pdPASS) // Проверяем создание задачи
@@ -412,12 +418,12 @@ void ManagerEspNow::trimPending()
     }
     taskEXIT_CRITICAL(&mux);
 }
-InitResult ManagerEspNow::registerESP()
+EspNowInitResult ManagerEspNow::registerESP()
 {
     if (registerESP_)
     {
         restartTask = true;
-        return InitResult::Ok;
+        return EspNowInitResult::Ok;
     }
     BaseType_t result = xTaskCreatePinnedToCore( // Создаём задачу
         registerTask,                            // Функция задачи
@@ -426,16 +432,16 @@ InitResult ManagerEspNow::registerESP()
         this,                                    // Передаём объект
         1,                                       // Приоритет
         nullptr,                                 // Дескриптор
-        xPortGetCoreID()                         // Текущее ядро
+        runCore                                  // Текущее ядро
     );
 
     if (result != pdPASS) // Проверяем создание задачи
     {
         printf("[Network] Failed to create scan task!\n"); // Выводим ошибку
-        return InitResult::EspNowInitFailed;               // Возвращаем ошибку
+        return EspNowInitResult::EspNowInitFailed;               // Возвращаем ошибку
     }
     registerESP_ = true;
-    return InitResult::Ok;
+    return EspNowInitResult::Ok;
 }
 
 void ManagerEspNow::clear_whitelist()

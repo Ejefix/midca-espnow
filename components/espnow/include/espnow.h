@@ -12,8 +12,8 @@
  */
 namespace espnow
 {
-    /* Поднять ESP-NOW (Wi-Fi STA + ESP-NOW). true — успех. */
-    bool init();
+    /* Поднять ESP-NOW (Wi-Fi STA + ESP-NOW) на указанном ядре. core — 0 или 1, явно. */
+    bool init(int core);
 
     /* Разобрать принятые кадры; вызывать в цикле. */
     void begin();

@@ -5,7 +5,7 @@
 #include "esp_now.h"
 #include "esp_event.h"
 #include "freertos/FreeRTOS.h"
-#include "init_result.h"
+#include "espnow_result.h"
 #include "network_command_builder.h"
 
 /*
@@ -51,9 +51,9 @@ public:
     /*
      * init — Инициализировать.
      * Что делает: NVS → netif → event loop → Wi-Fi STA → канал → ESP-NOW.
-     * Результат: InitResult::Ok или конкретная причина отказа.
+     * Результат: EspNowInitResult::Ok или конкретная причина отказа.
      */
-    InitResult init();
+    EspNowInitResult init();
 
     // isReady — связь поднята и готова к работе.
     bool isReady() const;
