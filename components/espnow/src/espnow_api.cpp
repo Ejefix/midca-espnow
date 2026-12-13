@@ -26,10 +26,15 @@ namespace espnowAPI
         return gEspNow->init(core);
     }
 
-    void begin()
+    EspNowInitResult begin()
     {
-        if (gEspNow)
-            gEspNow->begin();
+        if (gEspNow == nullptr)
+        {
+            return EspNowInitResult::InitError;
+        }
+
+        gEspNow->begin();
+        return EspNowInitResult::Ok;
     }
 
     EspNowInitResult registerESP()
@@ -39,14 +44,24 @@ namespace espnowAPI
         return EspNowInitResult::InitError;
     }
 
-    void clearWhitelist()
+    EspNowInitResult clearWhitelist()
     {
-        if (gEspNow)
-            gEspNow->clear_whitelist();
+        if (gEspNow == nullptr)
+        {
+            return EspNowInitResult::InitError;
+        }
+
+        gEspNow->clear_whitelist();
+        return EspNowInitResult::Ok;
     }
-    void scanChannels()
+    EspNowInitResult scanChannels()
     {
-        if (gEspNow)
-            gEspNow->scanChannels();
+        if (gEspNow == nullptr)
+        {
+            return EspNowInitResult::InitError;
+        }
+
+        gEspNow->scanChannels();
+        return EspNowInitResult::Ok;
     }
 } // namespace espnowAPI

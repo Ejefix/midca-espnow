@@ -22,14 +22,14 @@ namespace espnowAPI
     EspNowInitResult init(int core);
 
     /* Разобрать принятые кадры; вызывать в цикле. */
-    void begin();
+    EspNowInitResult begin();
 
     /* Открыть окно регистрации. Возвращает конкретную причину отказа. */
     EspNowInitResult registerESP();
 
     /* Стереть белый список. */
-    void clearWhitelist();
+    EspNowInitResult clearWhitelist();
 
-    void scanChannels();
+    EspNowInitResult scanChannels();
 
 } // namespace espnowAPI
