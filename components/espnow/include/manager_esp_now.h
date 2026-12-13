@@ -18,6 +18,13 @@ class ManagerEspNow // Менеджер сети ESP-NOW
 {
 public:
     EspNowInitResult init(int core ); // Инициализация менеджера
+
+    /*
+     * ~ManagerEspNow — корректная остановка менеджера.
+     * Что делает: поднимает флаг «не работаем», удаляет все созданные задачи,
+     * после чего разрушает link (ESP-NOW/Wi-Fi) и registrator.
+     */
+    ~ManagerEspNow();
     void begin();      // Обработка принятых пакетов (диспетчер команд)
 
     EspNowInitResult registerESP();
@@ -74,4 +81,10 @@ private:
     std::set<uint64_t> whitelist{};
     int interval_scanTask{60000};
     int runCore{0}; // core for all manager tasks (set by init)
+
+    // Задачи менеджера и флаг жизни: деструктор останавливает их.
+    TaskHandle_t scanTaskHandle{nullptr};
+    TaskHandle_t registerTaskHandle{nullptr};
+    TaskHandle_t changeChannelTaskHandle{nullptr};
+    bool running{true};
 };

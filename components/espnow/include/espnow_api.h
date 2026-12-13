@@ -31,5 +31,5 @@ namespace espnowAPI
     void clearWhitelist();
 
     void scanChannels();
-    
+
 } // namespace espnowAPI

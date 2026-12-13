@@ -10,32 +10,43 @@
 namespace
 {
     // Единственный экземпляр менеджера ESP-NOW.
-    ManagerEspNow gEspNow;
+    ManagerEspNow *gEspNow;
 } // namespace
 
 namespace espnowAPI
 {
     EspNowInitResult init(int core)
     {
-        return gEspNow.init(core);
+        if (gEspNow != nullptr)
+        {
+            delete gEspNow; // остановит задачу и удалит strip
+            gEspNow = nullptr;
+        }
+        gEspNow = new ManagerEspNow{};
+        return gEspNow->init(core);
     }
 
     void begin()
     {
-        gEspNow.begin();
+        if (gEspNow)
+            gEspNow->begin();
     }
 
     EspNowInitResult registerESP()
     {
-        return gEspNow.registerESP();
+        if (gEspNow)
+            return gEspNow->registerESP();
+        return EspNowInitResult::InitError;
     }
 
     void clearWhitelist()
     {
-        gEspNow.clear_whitelist();
+        if (gEspNow)
+            gEspNow->clear_whitelist();
     }
     void scanChannels()
     {
-        gEspNow.scanChannels();
+        if (gEspNow)
+            gEspNow->scanChannels();
     }
 } // namespace espnowAPI

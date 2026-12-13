@@ -35,6 +35,7 @@ EspNowInitResult ManagerEspNow::init(int core) // Инициализация м�
     }
 
     runCore = core;
+    running = true;
     auto answer = link.init(); // Инициализируем ESP-NOW
 
     // MAC нашего устройства
@@ -56,7 +57,7 @@ EspNowInitResult ManagerEspNow::init(int core) // Инициализация м�
             4096,                                    // Размер стека
             this,                                    // Передаём объект
             1,                                       // Приоритет
-            nullptr,                                 // Дескриптор
+            &scanTaskHandle,                                 // Дескриптор
             runCore                         // Текущее ядро
         );
 
@@ -75,7 +76,7 @@ void ManagerEspNow::scanTask(void *arg) // Задача периодическо
     auto *self = static_cast<ManagerEspNow *>(arg); // Получаем объект менеджера
     TickType_t lastWake = xTaskGetTickCount();      // Запоминаем время запуска
 
-    while (true) // Постоянный цикл
+    while (self->running) // Постоянный цикл
     {
         if (!self->registerESP_ && !self->scanChannel)
         {
@@ -93,7 +94,7 @@ void ManagerEspNow::change_channelTask(void *arg)
     int errors{};
     self->scanChannel = true;
     self->registrator.clear();
-    while (channel < 14 && errors < 4)
+    while (self->running && channel < 14 && errors < 4)
     {
         if (self->link.setChannel(channel))
         {
@@ -110,6 +111,7 @@ void ManagerEspNow::change_channelTask(void *arg)
     self->scanChannel = false;
     auto chek = self->registrator.get_channel();
     self->link.setChannel(chek.second ? chek.first : self->link.channelDefault());
+    self->changeChannelTaskHandle = nullptr; // задача завершилась сама
     vTaskDelete(nullptr); // Удаляем текущую задачу
 }
 
@@ -119,7 +121,7 @@ void ManagerEspNow::registerTask(void *arg)
     TickType_t start = xTaskGetTickCount();
     const TickType_t duration = pdMS_TO_TICKS(1000*60*3); // Длительность 3 минуты
 
-    while ((xTaskGetTickCount() - start) < duration) // Работаем две минуты
+    while (self->running && (xTaskGetTickCount() - start) < duration) // Работаем две минуты
     {
         if (self->set_default_channel())
         {
@@ -149,6 +151,7 @@ void ManagerEspNow::registerTask(void *arg)
     }
     self->registerESP_ = false;
     self->scanChannels();
+    self->registerTaskHandle = nullptr;     // задача завершилась сама
     vTaskDelete(nullptr); // Удаляем текущую задачу
 }
 
@@ -168,7 +171,7 @@ bool ManagerEspNow::set_default_channel()
 void ManagerEspNow::scanChannels() // Сканирование каналов
 {
 
-    if (!registrator.isScan())
+    if (!running || !registrator.isScan())
     {
         return;
     }
@@ -178,7 +181,7 @@ void ManagerEspNow::scanChannels() // Сканирование каналов
         4096,                                    // Размер стека
         this,                                    // Передаём объект
         2,                                       // Приоритет
-        nullptr,                                 // Дескриптор
+        &changeChannelTaskHandle,                                 // Дескриптор
         runCore                                  // Текущее ядро
     );
 
@@ -431,7 +434,7 @@ EspNowInitResult ManagerEspNow::registerESP()
         4096,                                    // Размер стека
         this,                                    // Передаём объект
         1,                                       // Приоритет
-        nullptr,                                 // Дескриптор
+        &registerTaskHandle,                                 // Дескриптор
         runCore                                  // Текущее ядро
     );
 
@@ -572,4 +575,30 @@ bool ManagerEspNow::saveWhitelist() // Сохраняем белый списо�
 
     printf("[ESPNOW] whitelist сохранён: %zu адресов\n", whitelist.size());
     return true;
+}
+
+ManagerEspNow::~ManagerEspNow()
+{
+    // Задачи обращаются к link и к членам класса: сначала останавливаем их,
+    // только потом разрушаются члены (link закроет ESP-NOW/Wi-Fi).
+    running = false;
+
+    if (scanTaskHandle != nullptr)
+    {
+        vTaskDelete(scanTaskHandle);
+        scanTaskHandle = nullptr;
+    }
+    if (registerTaskHandle != nullptr)
+    {
+        vTaskDelete(registerTaskHandle);
+        registerTaskHandle = nullptr;
+    }
+    if (changeChannelTaskHandle != nullptr)
+    {
+        vTaskDelete(changeChannelTaskHandle);
+        changeChannelTaskHandle = nullptr;
+    }
+
+    // Даём FreeRTOS завершить удаление задач до разрушения членов класса.
+    vTaskDelay(pdMS_TO_TICKS(50));
 }

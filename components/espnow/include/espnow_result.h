@@ -17,7 +17,8 @@ enum class EspNowInitResult : uint8_t
     EspNowInitFailed,  // esp_now_init failed
     EspNowPeerFailed,  // failed to add a peer
     EspNowSendFailed,  // failed to send a frame
-    CoreError          // invalid core (only 0 or 1)
+    CoreError,          // invalid core (only 0 or 1)
+    InitError
 };
 
 /* Error text for logs. */
