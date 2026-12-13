@@ -47,8 +47,7 @@ namespace espnow
 ## Dependencies
 
 - The [ed25519](https://github.com/Ejefix/ed25519-esp32) component (manufacturer signature verification) — pulled from
-  GitHub by the IDF component manager (`main/idf_component.yml`). For local
-  development there is `main/idf_component.local.yml` (uses `override_path`).
+  GitHub by the IDF component manager (`main/idf_component.yml`).
 
 ## Build
 
