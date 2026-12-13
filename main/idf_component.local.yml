@@ -1,0 +1,23 @@
+# LOCAL DEVELOPMENT: use the ed25519 component from the sibling project on
+# disk instead of downloading it from GitHub.
+#
+# The component manager reads main/idf_component.yml. To switch to local:
+#
+#   copy main\idf_component.local.yml main\idf_component.yml
+#
+# Back to GitHub:
+#
+#   git checkout -- main\idf_component.yml
+#
+# The path is relative to this file (main/):
+#
+#   <parent>/Ed25519/components/ed25519
+#
+# override_path makes the manager use that directory directly: no download, no
+# integrity check, and local edits are picked up immediately.
+dependencies:
+  idf: ">=6.0"
+
+  ed25519:
+    version: "*"
+    override_path: "../../Ed25519/components/ed25519"
