@@ -46,7 +46,7 @@ namespace espnow
 
 ## Зависимости
 
-- Компонент `ed25519` (проверка подписи производителя) — подтягивается с GitHub
+- Компонент [ed25519](https://github.com/Ejefix/ed25519-esp32) (проверка подписи производителя) — подтягивается с GitHub
   менеджером компонентов (`main/idf_component.yml`). Для локальной разработки
   есть `main/idf_component.local.yml` (через `override_path`).
 
