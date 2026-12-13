@@ -21,7 +21,7 @@ enum class EspNowInitResult : uint8_t
 };
 
 /* Error text for logs. */
-inline const char *espNowEspNowInitResultText(EspNowInitResult result)
+inline const char *espNowInitResultText(EspNowInitResult result)
 {
     switch (result)
     {

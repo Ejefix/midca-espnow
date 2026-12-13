@@ -63,9 +63,10 @@ extern "C" void app_main(void)
     std::printf("[SIG] подпись верна для этой платы (deviceId = %llu)\n",
                 static_cast<unsigned long long>(ownId));
 
-    if (!espnow::init(kEspNowCore))
+    const EspNowInitResult net = espnow::init(kEspNowCore);
+    if (net != EspNowInitResult::Ok)
     {
-        std::printf("[ALERT] ESP-NOW не инициализировался — останавливаюсь.\n");
+        std::printf("[ALERT] ESP-NOW init failed: %s\n", espNowInitResultText(net));
         std::fflush(stdout);
 
         for (;;)
