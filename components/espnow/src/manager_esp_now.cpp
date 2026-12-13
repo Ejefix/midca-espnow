@@ -63,12 +63,17 @@ EspNowInitResult ManagerEspNow::init(int core) // Инициализация м�
                static_cast<unsigned>(link.channel()));
     }
 
+    if (answer != EspNowInitResult::Ok) // Сначала настоящая причина отказа
+    {
+        return answer;
+    }
+
     if (!loadWhitelist())
     {
         printf("[ESPNOW] whitelist: не удалось прочитать из NVS\n");
         return EspNowInitResult::StorageFailed;
     }
-    if (answer == EspNowInitResult::Ok) // Проверяем результат
+
     {
         BaseType_t result = xTaskCreatePinnedToCore( // Создаём задачу
             scanTask,                                // Функция задачи
@@ -86,8 +91,9 @@ EspNowInitResult ManagerEspNow::init(int core) // Инициализация м�
             return EspNowInitResult::EspNowInitFailed;               // Возвращаем ошибку
         }
     }
+
     registrator.setScanAllowed(!link.isStaConnected());
-    return answer; // Возвращаем результат
+    return EspNowInitResult::Ok;
 }
 
 void ManagerEspNow::scanTask(void *arg) // Задача периодического поиска

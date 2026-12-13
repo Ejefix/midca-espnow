@@ -61,9 +61,11 @@ private:
     void onRegisterResponse(const ReceivedFrame &packet, uint32_t id);
 
     /*
-     * Белый список хранится в файле /spiffs/whitelist.bin:
+     * Белый список хранится в NVS (namespace "espnow", ключ "whitelist"):
      * loadWhitelist — прочитать при старте (вызывается из init());
      * saveWhitelist — записать (вызывается сразу после добавления MAC).
+     * Ошибка записи — потеря списка: вызывающий код не может вернуть ошибку
+     * (void/bool), поэтому прошивка аварийно останавливается.
      */
     bool loadWhitelist();
     bool saveWhitelist();
