@@ -11,12 +11,13 @@ signature matches this board's MAC.
 
 ## Features
 
-- `espnow::init()` — bring up Wi-Fi STA + ESP-NOW.
+- `espnow::init(core)` — bring up Wi-Fi STA + ESP-NOW on the given core (0 or 1).
 - `espnow::begin()` — process received frames (call in a loop).
 - `espnow::registerESP()` — open a registration window.
 - `espnow::clearWhitelist()` — erase the whitelist.
+- `espnow::scanChannels()` — scan channels.
 - Boot self-check: `ed25519::signature()` + `ed25519::verify(ownId, sig)`.
-  On mismatch it prints `[ALERT]` and stops — the firmware is for another board.
+  On mismatch it prints `[ALERT ESPNOW]` and stops — the firmware is for another board.
 
 ## Layout
 
@@ -40,17 +41,19 @@ ESP_NOW/
 ```cpp
 namespace espnow
 {
-    bool init();          // Wi-Fi STA + ESP-NOW
-    void begin();         // process received frames
-    bool registerESP();   // open a registration window
-    void clearWhitelist();
+    EspNowInitResult init(int core);   // Wi-Fi STA + ESP-NOW on core 0/1
+    void begin();                      // process received frames
+    EspNowInitResult registerESP();    // open a registration window
+    void clearWhitelist();             // erase the whitelist
+    void scanChannels();               // scan channels
 }
 ```
 
 ## Dependencies
 
-- The `ed25519` component (manufacturer signature verification). The root
-  `CMakeLists.txt` points to it with `EXTRA_COMPONENT_DIRS`.
+- The `ed25519` component (manufacturer signature verification) — pulled from
+  GitHub by the IDF component manager (`main/idf_component.yml`). For local
+  development there is `main/idf_component.local.yml` (uses `override_path`).
 
 ## Build
 

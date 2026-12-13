@@ -11,12 +11,13 @@
 
 ## Возможности
 
-- `espnow::init()` — поднять Wi-Fi STA + ESP-NOW.
+- `espnow::init(core)` — поднять Wi-Fi STA + ESP-NOW на указанном ядре (0 или 1).
 - `espnow::begin()` — разбирать принятые кадры (вызывать в цикле).
 - `espnow::registerESP()` — открыть окно регистрации.
 - `espnow::clearWhitelist()` — стереть белый список.
+- `espnow::scanChannels()` — сканировать каналы.
 - Самопроверка при старте: `ed25519::signature()` + `ed25519::verify(ownId, sig)`.
-  При несовпадении печатает `[ALERT]` и останавливается — прошивка не для этой платы.
+  При несовпадении печатает `[ALERT ESPNOW]` и останавливается — прошивка не для этой платы.
 
 ## Состав
 
@@ -40,17 +41,19 @@ ESP_NOW/
 ```cpp
 namespace espnow
 {
-    bool init();          // Wi-Fi STA + ESP-NOW
-    void begin();         // разобрать принятые кадры
-    bool registerESP();   // открыть окно регистрации
-    void clearWhitelist();
+    EspNowInitResult init(int core);   // Wi-Fi STA + ESP-NOW на ядре 0/1
+    void begin();                      // разобрать принятые кадры
+    EspNowInitResult registerESP();    // открыть окно регистрации
+    void clearWhitelist();             // стереть белый список
+    void scanChannels();               // сканировать каналы
 }
 ```
 
 ## Зависимости
 
-- Компонент `ed25519` (проверка подписи производителя). Корневой
-  `CMakeLists.txt` указывает на него через `EXTRA_COMPONENT_DIRS`.
+- Компонент `ed25519` (проверка подписи производителя) — подтягивается с GitHub
+  менеджером компонентов (`main/idf_component.yml`). Для локальной разработки
+  есть `main/idf_component.local.yml` (через `override_path`).
 
 ## Сборка
 
