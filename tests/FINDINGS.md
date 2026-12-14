@@ -12,7 +12,7 @@ Older 4-board numbers are kept only as history.
   **builds**; last recorded hardware run was **9/9** before the whitelist protocol
   simplification. Re-run is pending.
 * **Role run 2026-12-14** (3 S3 boards: PLAIN1 COM11, STA1 COM12, PLAIN2 COM13;
-  2 minutes; router channel 4): **48 passed, 0 failed**.
+  2 minutes; router channel 4; run4): **48 passed, 0 failed**.
   * all three nodes registered: whitelist saved with **2 addresses** each;
   * whitelist sync over the new format: rounds ran, `TX list to …` and
     `from …: received 2, added 0, total 2` observed;
@@ -20,7 +20,9 @@ Older 4-board numbers are kept only as history.
   * both PLAIN boards auto-scanned by `ManagerChannelScan: timer expired`, entered
     `Scanning`, caught the initial router channel **4** at ~72.5 s and logged
     `scan done` / `channel changed`;
-  * no panics, no unexpected reboots, one boot per board.
+  * no panics, no unexpected reboots, one boot per board;
+  * **0** `Haven't to connect to a suitable AP now!` lines on all boards after
+    switching STA state to Wi-Fi events.
 * **Historical** (old firmware, before auto-scan and the simplified whitelist):
   4-board 866 s run — 60/60, router channels 2→12→5→9→3→1→10→13→4; peer table limit,
   grace window, AP-only timer reset and cross-chip registration were validated then.
@@ -65,6 +67,12 @@ Older 4-board numbers are kept only as history.
    COM13 after the last board had been signed, so STA1 ran a PLAIN2-signed image and
    its registration signature was rejected. Re-signing and reflashing only COM12 fixed
    it. Always sign → build → flash each board immediately.
+7. **Wi-Fi warning spam**: `EspNowLink::isStaConnected()` used to call
+   `esp_wifi_sta_get_ap_info()` on every `begin()` (and role firmware polled it every
+   50 ms), which makes the IDF Wi-Fi driver print `Haven't to connect to a suitable AP
+   now!` continuously while the STA is not connected. STA state is now tracked only
+   from `WIFI_EVENT_STA_CONNECTED` / `WIFI_EVENT_STA_DISCONNECTED`; the role test uses
+   its own event handler too. Verified: 0 warnings in run4, 48/48.
 
 ## Remaining / not covered
 
@@ -94,8 +102,11 @@ Older 4-board numbers are kept only as history.
 
 ## Artifacts
 
-* Workspace `espnow_logs/roles_3board_run3/` — latest 3-board run (2 min, 48/48):
+* Workspace `espnow_logs/roles_3board_run4/` — latest 3-board run (2 min, 48/48,
+  no Wi-Fi warning spam):
   `roles_PLAIN1_COM11.log`, `roles_STA1_COM12.log`, `roles_PLAIN2_COM13.log`.
+* Workspace `espnow_logs/roles_3board_run3/` — previous 3-board run (48/48) before
+  the event-driven STA state fix.
 * Workspace `espnow_logs/roles_3board_run2/` — interrupted run (PC bugcheck at start).
 * `espnow_logs/channel/` — historical 866 s 4-board run (old firmware).
 * `tests/target`, `tests/host`, `tests/roles`, `tests/roles_esp32` — current test

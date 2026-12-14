@@ -314,14 +314,10 @@ void EspNowLink::onWifiEvent(void *arg, esp_event_base_t, int32_t eventId, void 
 
 bool EspNowLink::isStaConnected() const
 {
-    /* The driver query is authoritative: the WIFI_EVENT flag may lag right after
-     * association, which would let ManagerChannelScan allow a scan while connected. */
-    if (ready)
-    {
-        wifi_ap_record_t ap{};
-        return esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
-    }
-    return staConnected;
+    /* Event-driven state: querying esp_wifi_sta_get_ap_info() on every begin() while
+     * the STA is not connected makes the Wi-Fi driver spam "Haven't to connect to a
+     * suitable AP now!" every 50 ms. onWifiEvent() keeps this flag up to date. */
+    return staConnected.load();
 }
 
 ChannelSource EspNowLink::channelSource() const

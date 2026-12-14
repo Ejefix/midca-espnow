@@ -37,6 +37,7 @@ explicit scan.
 ## Auto scan (ManagerChannelScan)
 
 - `setScanAllowed(!staConnected)`, `setPeersPresent(!whitelistEmpty)`, `setScanTimeout(3 × discovery period)`.
+- STA connection state comes from `WIFI_EVENT_STA_CONNECTED` / `WIFI_EVENT_STA_DISCONNECTED`; `isStaConnected()` does not query `esp_wifi_sta_get_ap_info()` per `begin()` (that made the IDF driver spam `Haven't to connect to a suitable AP now!` every loop while disconnected).
 - Peer replies from an access point reset the timer; other traffic does not.
 - When `scanAllowed && peersPresent && timer expired`, `begin()` logs
   `ManagerChannelScan: timer expired, starting channel scan` and calls `startScan()`.

@@ -12,6 +12,7 @@
 #include "freertos/task.h"
 
 #include <cstdarg>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 
@@ -51,6 +52,7 @@ namespace
 
     const char *gRole = "?";
     bool gStaRole = false;
+    std::atomic<bool> gRouterConnected{false};
 
     uint32_t nowMs()
     {
@@ -136,8 +138,19 @@ namespace
 
     bool staConnected()
     {
-        wifi_ap_record_t ap{};
-        return esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+        return gRouterConnected.load();
+    }
+
+    void onWifiEvent(void *, esp_event_base_t, int32_t eventId, void *)
+    {
+        if (eventId == WIFI_EVENT_STA_CONNECTED)
+        {
+            gRouterConnected.store(true);
+        }
+        else if (eventId == WIFI_EVENT_STA_DISCONNECTED)
+        {
+            gRouterConnected.store(false);
+        }
     }
 
     bool connectRouter(uint32_t timeoutMs)
@@ -165,6 +178,7 @@ namespace
     void runSta()
     {
         ensureInfra();
+        esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &onWifiEvent, nullptr);
 
         const EspNowInitResult initResult = espnowAPI::init(0);
         logLine("espnowAPI::init: %s", espNowInitResultText(initResult));

@@ -37,6 +37,7 @@
 ## Автосканирование (ManagerChannelScan)
 
 - `setScanAllowed(!staConnected)`, `setPeersPresent(!whitelistEmpty)`, `setScanTimeout(3 × период discovery)`.
+- Состояние подключения STA берётся из событий `WIFI_EVENT_STA_CONNECTED` / `WIFI_EVENT_STA_DISCONNECTED`; `isStaConnected()` не опрашивает `esp_wifi_sta_get_ap_info()` на каждом `begin()` (из-за этого драйвер IDF спамил `Haven't to connect to a suitable AP now!` на каждой итерации, пока STA не подключена).
 - Таймер сбрасывают только ответы от точки доступа; остальной трафик — нет.
 - Если `scanAllowed && peersPresent && таймер истёк`, `begin()` пишет
   `ManagerChannelScan: timer expired, starting channel scan` и вызывает `startScan()`.
