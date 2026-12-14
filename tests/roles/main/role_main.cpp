@@ -1,0 +1,346 @@
+#include "espnow_api.h"
+#include "../../test_access.h"
+
+#include "esp_err.h"
+#include "esp_event.h"
+#include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_wifi.h"
+#include "nvs_flash.h"
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+
+/*
+ * Channel-tracking scenario on four boards.
+ *
+ * Roles (fixed by MAC):
+ *   PLAIN1 COM11 d8:85:ac:cb:22:04  S3, no router connection, ESP-NOW node A
+ *   STA1   COM12 d8:85:ac:ca:10:04  S3, connected to router "Asterix", node B
+ *   PLAIN2 COM13 d8:85:ac:cb:91:44  S3, no router connection, ESP-NOW node C
+ *   STA2   COM3  4c:c3:82:c3:21:00  classic ESP32 WROOM, connected to router, node D
+ *
+ * Behavior:
+ *   - all four nodes register for 30 s every 2 minutes (from 25 s since boot);
+ *   - the two STA boards connect to router "Asterix"/"09090909", automatically
+ *     reconnect when the router link is lost (e.g. the router changes channel)
+ *     and log every router channel change;
+ *   - the two PLAIN boards cannot follow the router directly: they periodically
+ *     scan channels (12 s period, "scan needed" after 3 × 4 s) and learn the
+ *     router channel from whitelisted STA peers' discovery responses (channel
+ *     source = AccessPoint), then switch to that channel;
+ *   - whitelist sync (15 s test period) and 30 s registration cycles run as before.
+ *
+ * Country "BY" and the short scan interval are configured through the public API.
+ */
+
+namespace
+{
+    constexpr const char *mRouterSsid = "Asterix";
+    constexpr const char *mRouterPass = "09090909";
+    constexpr const char *mCountry = "BY";
+    constexpr uint32_t mScanIntervalMs = 4000;      // discovery every 4 s; scan-needed = 12 s
+    constexpr uint32_t mSyncIntervalSec = 15;
+    constexpr int mRegisterSec = 30;
+    constexpr uint32_t mCycleMs = 120000;
+    constexpr uint32_t mFirstRegisterMs = 25000;
+
+    const char *gRole = "?";
+    bool gStaRole = false;
+
+    uint32_t nowMs()
+    {
+        return static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    }
+
+    void logLine(const char *fmt, ...)
+    {
+        va_list args;
+        va_start(args, fmt);
+        const uint32_t ms = nowMs();
+        std::printf("[%s %u.%03u] ", gRole, static_cast<unsigned>(ms / 1000),
+                    static_cast<unsigned>(ms % 1000));
+        std::vprintf(fmt, args);
+        std::printf("\n");
+        std::fflush(stdout);
+        va_end(args);
+    }
+
+    const char *stateName(espnowAPI::EspNowState state)
+    {
+        switch (state)
+        {
+        case espnowAPI::EspNowState::Normal:
+            return "Normal";
+        case espnowAPI::EspNowState::Registering:
+            return "Registering";
+        case espnowAPI::EspNowState::Scanning:
+            return "Scanning";
+        default:
+            return "Unknown";
+        }
+    }
+
+    const char *detectRole()
+    {
+        static const uint8_t plain1Mac[6] = {0xD8, 0x85, 0xAC, 0xCB, 0x22, 0x04};
+        static const uint8_t sta1Mac[6] = {0xD8, 0x85, 0xAC, 0xCA, 0x10, 0x04};
+        static const uint8_t plain2Mac[6] = {0xD8, 0x85, 0xAC, 0xCB, 0x91, 0x44};
+        static const uint8_t sta2Mac[6] = {0x4C, 0xC3, 0x82, 0xC3, 0x21, 0x00};
+
+        uint8_t mac[6]{};
+        esp_read_mac(mac, ESP_MAC_WIFI_STA);
+        std::printf("[ROLE] MAC %02X:%02X:%02X:%02X:%02X:%02X\n",
+                    mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+        if (std::memcmp(mac, plain1Mac, sizeof(mac)) == 0)
+        {
+            return "PLAIN1";
+        }
+        if (std::memcmp(mac, sta1Mac, sizeof(mac)) == 0)
+        {
+            return "STA1";
+        }
+        if (std::memcmp(mac, plain2Mac, sizeof(mac)) == 0)
+        {
+            return "PLAIN2";
+        }
+        if (std::memcmp(mac, sta2Mac, sizeof(mac)) == 0)
+        {
+            return "STA2";
+        }
+        return "PLAIN1";
+    }
+
+    void ensureInfra()
+    {
+        nvs_flash_init();
+        esp_netif_init();
+        esp_event_loop_create_default();
+    }
+
+    uint8_t currentChannel()
+    {
+        uint8_t primary = 0;
+        wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+        if (esp_wifi_get_channel(&primary, &second) != ESP_OK)
+        {
+            return 0;
+        }
+        return primary;
+    }
+
+    bool staConnected()
+    {
+        wifi_ap_record_t ap{};
+        return esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+    }
+
+    bool connectRouter(uint32_t timeoutMs)
+    {
+        wifi_config_t staCfg{};
+        std::strncpy(reinterpret_cast<char *>(staCfg.sta.ssid), mRouterSsid, sizeof(staCfg.sta.ssid) - 1);
+        std::strncpy(reinterpret_cast<char *>(staCfg.sta.password), mRouterPass, sizeof(staCfg.sta.password) - 1);
+        esp_wifi_set_config(WIFI_IF_STA, &staCfg);
+
+        const uint32_t end = nowMs() + timeoutMs;
+        do
+        {
+            if (staConnected())
+            {
+                return true;
+            }
+            esp_wifi_connect();
+            vTaskDelay(pdMS_TO_TICKS(500));
+        } while (static_cast<int32_t>(end - nowMs()) > 0);
+
+        return staConnected();
+    }
+
+    // ---- STA role (connected to the router; follows router channel changes) --
+    void runSta()
+    {
+        ensureInfra();
+
+        const EspNowInitResult initResult = espnowAPI::init(0);
+        logLine("espnowAPI::init: %s", espNowInitResultText(initResult));
+        if (initResult != EspNowInitResult::Ok)
+        {
+            for (;;)
+            {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+            }
+        }
+        espnowAPI::clearWhitelist();
+        logLine("initial whitelist cleared");
+
+        bool connected = connectRouter(15000);
+        logLine("connected to router: %s", connected ? "yes" : "no");
+        uint8_t lastRouterChannel = connected ? currentChannel() : 0;
+        if (connected)
+        {
+            logLine("router channel: %u", static_cast<unsigned>(lastRouterChannel));
+        }
+        bool wasConnected = connected;
+        uint32_t nextReconnectAt = 0;
+
+        uint32_t nextRegisterAt = mFirstRegisterMs;
+        int previousState = -1;
+        uint8_t lastStableChannel = currentChannel();
+
+        for (;;)
+        {
+            const uint32_t now = nowMs();
+            const espnowAPI::EspNowState state = espnowAPI::begin();
+
+            if (static_cast<int>(state) != previousState)
+            {
+                logLine("state: %s", stateName(state));
+                if ((previousState == static_cast<int>(espnowAPI::EspNowState::Scanning)) &&
+                    (state == espnowAPI::EspNowState::Normal))
+                {
+                    lastStableChannel = currentChannel();
+                    logLine("scan done: channel=%u", static_cast<unsigned>(lastStableChannel));
+                }
+                previousState = static_cast<int>(state);
+            }
+
+            if (state == espnowAPI::EspNowState::Normal)
+            {
+                // Track the router link: reconnect automatically when it is lost
+                // (router channel change, router reboot, registration disconnect...).
+                if (staConnected())
+                {
+                    if (!wasConnected)
+                    {
+                        wasConnected = true;
+                        logLine("router reconnected: channel=%u", static_cast<unsigned>(currentChannel()));
+                    }
+                    nextReconnectAt = 0;
+
+                    const uint8_t channel = currentChannel();
+                    if (channel != lastRouterChannel)
+                    {
+                        if (lastRouterChannel != 0)
+                        {
+                            logLine("router channel changed: %u -> %u",
+                                    static_cast<unsigned>(lastRouterChannel),
+                                    static_cast<unsigned>(channel));
+                        }
+                        lastRouterChannel = channel;
+                    }
+                }
+                else
+                {
+                    if (wasConnected)
+                    {
+                        wasConnected = false;
+                        logLine("router link lost, reconnecting...");
+                    }
+                    if (now >= nextReconnectAt)
+                    {
+                        nextReconnectAt = now + 1000;
+                        esp_wifi_connect();
+                    }
+                }
+
+                if (now >= nextRegisterAt)
+                {
+                    const EspNowInitResult rr = espnowAPI::registerESP(mRegisterSec);
+                    logLine("cycle: register (%d s) -> %s", mRegisterSec, espNowInitResultText(rr));
+                    nextRegisterAt += mCycleMs;
+                }
+            }
+
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+    }
+
+    // ---- PLAIN role (no router; follows the channel by periodic scanning) ----
+    void runPlain()
+    {
+        ensureInfra();
+
+        const EspNowInitResult initResult = espnowAPI::init(0);
+        logLine("espnowAPI::init: %s", espNowInitResultText(initResult));
+        if (initResult != EspNowInitResult::Ok)
+        {
+            for (;;)
+            {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+            }
+        }
+        espnowAPI::clearWhitelist();
+        logLine("initial whitelist cleared");
+
+        uint32_t lastStableChannel = currentChannel();
+        logLine("channel: %u", static_cast<unsigned>(lastStableChannel));
+
+        uint32_t nextRegisterAt = mFirstRegisterMs;
+        int previousState = -1;
+
+        for (;;)
+        {
+            const uint32_t now = nowMs();
+            const espnowAPI::EspNowState state = espnowAPI::begin();
+
+            if (static_cast<int>(state) != previousState)
+            {
+                logLine("state: %s", stateName(state));
+                if ((previousState == static_cast<int>(espnowAPI::EspNowState::Scanning)) &&
+                    (state == espnowAPI::EspNowState::Normal))
+                {
+                    const uint8_t channel = currentChannel();
+                    logLine("scan done: channel=%u", static_cast<unsigned>(channel));
+                    if (channel != lastStableChannel)
+                    {
+                        logLine("channel changed: %u -> %u",
+                                static_cast<unsigned>(lastStableChannel),
+                                static_cast<unsigned>(channel));
+                        lastStableChannel = channel;
+                    }
+                }
+                previousState = static_cast<int>(state);
+            }
+
+            if (state == espnowAPI::EspNowState::Normal)
+            {
+                if (now >= nextRegisterAt)
+                {
+                    const EspNowInitResult rr = espnowAPI::registerESP(mRegisterSec);
+                    logLine("cycle: register (%d s) -> %s", mRegisterSec, espNowInitResultText(rr));
+                    nextRegisterAt += mCycleMs;
+                }
+            }
+
+            vTaskDelay(pdMS_TO_TICKS(50));
+        }
+    }
+} // namespace
+
+extern "C" void app_main(void)
+{
+    std::printf("\n===== ESP-NOW role test start =====\n");
+    std::fflush(stdout);
+
+    // Public API settings: country, fast discovery/scan-needed, short test sync period.
+    espnowAPI::setCountry(mCountry);
+    // Test-only overrides of the internal timers (not part of the public API).
+    EspNowTestAccess::setScanInterval(mScanIntervalMs);
+    EspNowTestAccess::setWhitelistSyncInterval(mSyncIntervalSec);
+
+    gRole = detectRole();
+    gStaRole = (std::strcmp(gRole, "STA1") == 0) || (std::strcmp(gRole, "STA2") == 0);
+    if (gStaRole)
+    {
+        runSta();
+    }
+    else
+    {
+        runPlain();
+    }
+}

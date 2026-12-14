@@ -1,5 +1,7 @@
 #include "esp_now_link.h"
+#include "espnow_log.h"
 
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 
@@ -13,165 +15,247 @@
 
 namespace
 {
-    // Broadcast-адрес [ESPNOW] кадр уходит всем в эфир.
+    // Broadcast address [ESPNOW]: the frame is sent to everyone over the air.
     constexpr uint8_t mBroadcastMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 } // namespace
-EspNowLink *EspNowLink::instance{nullptr};
+std::atomic<EspNowLink *> EspNowLink::instance{nullptr};
+std::atomic<int> EspNowLink::mActiveCallbacks{0};
+std::atomic<bool> EspNowLink::mClosing{false};
+char EspNowLink::mCountry[3] = {0, 0, 0};
 
 EspNowLink::~EspNowLink()
 {
-    if (!ready)
+    cleanup();
+}
+
+void EspNowLink::cleanup()
+{
+    /* No new callback may start using this object once mClosing is set. */
+    mClosing.store(true);
+    instance.store(nullptr);
+    ready.store(false);
+
+    if (handlerRegistered)
+    {
+        esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, &EspNowLink::onWifiEvent);
+        handlerRegistered = false;
+    }
+    if (espNowInited)
+    {
+        esp_now_deinit();
+        espNowInited = false;
+    }
+    mUnicastPeers.clear();
+    if (wifiStarted)
+    {
+        esp_wifi_stop();
+        wifiStarted = false;
+    }
+    if (wifiInited)
+    {
+        esp_wifi_deinit();
+        wifiInited = false;
+    }
+
+    /* Wait for callbacks that are already running; new ones return immediately. */
+    while (mActiveCallbacks.load() > 0)
+    {
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+}
+
+void EspNowLink::setCountry(const char *code)
+{
+    mCountry[0] = 0;
+    mCountry[1] = 0;
+    mCountry[2] = 0;
+
+    if ((code == nullptr) || (std::strlen(code) != 2))
     {
         return;
     }
-
-    instance = nullptr;
-    esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, &EspNowLink::onWifiEvent);
-    esp_now_deinit();
-    esp_wifi_stop();
-    esp_wifi_deinit();
-    ready = false;
+    mCountry[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(code[0])));
+    mCountry[1] = static_cast<char>(std::toupper(static_cast<unsigned char>(code[1])));
 }
-EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
+EspNowInitResult EspNowLink::init() // Initialize ESP-NOW
 {
-    if (ready) // Проверяем, была ли уже выполнена инициализация
+    if (ready.load()) // Check whether initialization has already been done
     {
-        return EspNowInitResult::Ok; // Возвращаем успешный результат
+        return EspNowInitResult::Ok; // Return success
     }
 
-    esp_err_t err = nvs_flash_init(); // Инициализируем NVS
+    mClosing.store(false);
 
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) // Проверяем необходимость очистки NVS
+    ESPNOW_LOGF("[LINK] init: nvs\n");
+    esp_err_t err = nvs_flash_init(); // Initialize NVS
+
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) // Check whether NVS needs to be erased
     {
-        if (nvs_flash_erase() != ESP_OK || nvs_flash_init() != ESP_OK) // Очищаем и повторно инициализируем NVS
+        if (nvs_flash_erase() != ESP_OK || nvs_flash_init() != ESP_OK) // Erase and reinitialize NVS
         {
-            std::printf("[ESPNOW] NVS не инициализируется\n"); // Выводим ошибку
-            return EspNowInitResult::WifiNvsFailed;                  // Возвращаем ошибку NVS
+            ESPNOW_LOGF("[ESPNOW] NVS init failed\n"); // Log the error
+            return EspNowInitResult::WifiNvsFailed;     // Return the NVS error
         }
     }
-    else if (err != ESP_OK) // Проверяем остальные ошибки NVS
+    else if (err != ESP_OK) // Check other NVS errors
     {
-        std::printf("[ESPNOW] NVS: %s\n", esp_err_to_name(err)); // Выводим причину ошибки
-        return EspNowInitResult::WifiNvsFailed;                        // Возвращаем ошибку NVS
+        ESPNOW_LOGF("[ESPNOW] NVS: %s\n", esp_err_to_name(err)); // Log the error cause
+        return EspNowInitResult::WifiNvsFailed;                   // Return the NVS error
     }
 
-    err = esp_netif_init(); // Инициализируем сетевой интерфейс
+    ESPNOW_LOGF("[LINK] init: netif\n");
+    err = esp_netif_init(); // Initialize the network interface
 
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) // Проверяем результат инициализации
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) // Check the initialization result
     {
-        std::printf("[ESPNOW] esp_netif_init: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        return EspNowInitResult::WifiNetifFailed;                                 // Возвращаем ошибку сетевого интерфейса
+        ESPNOW_LOGF("[ESPNOW] esp_netif_init: %s\n", esp_err_to_name(err)); // Log the error
+        return EspNowInitResult::WifiNetifFailed;                           // Return the network interface error
     }
 
-    err = esp_event_loop_create_default(); // Создаём цикл системных событий
+    ESPNOW_LOGF("[LINK] init: event loop\n");
+    err = esp_event_loop_create_default(); // Create the system event loop
 
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) // Проверяем результат создания цикла
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) // Check the event loop creation result
     {
-        std::printf("[ESPNOW] event loop: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        return EspNowInitResult::WifiNetifFailed;                             // Возвращаем ошибку сетевого интерфейса
+        ESPNOW_LOGF("[ESPNOW] event loop: %s\n", esp_err_to_name(err)); // Log the error
+        return EspNowInitResult::WifiNetifFailed;                       // Return the network interface error
     }
 
-    esp_netif_t *staNetif = esp_netif_create_default_wifi_sta(); // Создаём интерфейс Wi-Fi STA
+    ESPNOW_LOGF("[LINK] init: wifi sta netif\n");
+    /* The default STA netif may already exist (for example, after a previous
+     * espnowAPI::init()/shutdown cycle); creating a second one fails with a
+     * duplicate key, so reuse the existing interface when present. */
+    esp_netif_t *staNetif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (staNetif == nullptr)
+    {
+        staNetif = esp_netif_create_default_wifi_sta(); // Create the Wi-Fi STA interface
+    }
 
     if (staNetif == nullptr)
     {
-        std::printf("[ESPNOW] esp_netif_create_default_wifi_sta: null\n");
+        ESPNOW_LOGF("[ESPNOW] esp_netif_create_default_wifi_sta: null\n");
         return EspNowInitResult::WifiNetifFailed;
     }
 
-    wifi_init_config_t wifiCfg = WIFI_INIT_CONFIG_DEFAULT(); // Получаем стандартную конфигурацию Wi-Fi
-    err = esp_wifi_init(&wifiCfg);                           // Инициализируем Wi-Fi
+    ESPNOW_LOGF("[LINK] init: wifi init\n");
+    wifi_init_config_t wifiCfg = WIFI_INIT_CONFIG_DEFAULT(); // Get the default Wi-Fi configuration
+    err = esp_wifi_init(&wifiCfg);                           // Initialize Wi-Fi
 
-    if (err != ESP_OK) // Проверяем результат инициализации Wi-Fi
+    if (err != ESP_OK) // Check the Wi-Fi initialization result
     {
-        std::printf("[ESPNOW] esp_wifi_init: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        return EspNowInitResult::WifiInitFailed;                                 // Возвращаем ошибку Wi-Fi
+        ESPNOW_LOGF("[ESPNOW] esp_wifi_init: %s\n", esp_err_to_name(err)); // Log the error
+        return EspNowInitResult::WifiInitFailed;                           // Return the Wi-Fi error
+    }
+    wifiInited = true;
+
+    if (mCountry[0] != 0)
+    {
+        ESPNOW_LOGF("[LINK] init: country %s\n", mCountry);
+        err = esp_wifi_set_country_code(mCountry, true);
+        if (err != ESP_OK)
+        {
+            ESPNOW_LOGF("[ESPNOW] esp_wifi_set_country_code(%s): %s\n", mCountry, esp_err_to_name(err));
+            cleanup();
+            return EspNowInitResult::WifiInitFailed;
+        }
     }
 
-    err = esp_wifi_set_storage(WIFI_STORAGE_RAM); // Храним настройки Wi-Fi только в оперативной памяти
+    ESPNOW_LOGF("[LINK] init: wifi storage\n");
+    err = esp_wifi_set_storage(WIFI_STORAGE_RAM); // Keep Wi-Fi settings in RAM only
 
     if (err != ESP_OK)
     {
-        std::printf("[ESPNOW] esp_wifi_set_storage: %s\n", esp_err_to_name(err));
+        ESPNOW_LOGF("[ESPNOW] esp_wifi_set_storage: %s\n", esp_err_to_name(err));
+        cleanup();
         return EspNowInitResult::WifiInitFailed;
     }
 
-    err = esp_wifi_set_mode(WIFI_MODE_STA); // Устанавливаем режим станции
+    ESPNOW_LOGF("[LINK] init: wifi mode\n");
+    err = esp_wifi_set_mode(WIFI_MODE_STA); // Set station mode
 
-    if (err != ESP_OK) // Проверяем результат установки режима
+    if (err != ESP_OK) // Check the mode setting result
     {
-        std::printf("[ESPNOW] esp_wifi_set_mode: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        return EspNowInitResult::WifiInitFailed;                                     // Возвращаем ошибку Wi-Fi
+        ESPNOW_LOGF("[ESPNOW] esp_wifi_set_mode: %s\n", esp_err_to_name(err)); // Log the error
+        cleanup();
+        return EspNowInitResult::WifiInitFailed; // Return the Wi-Fi error
     }
 
-    err = esp_wifi_start(); // Запускаем Wi-Fi
+    ESPNOW_LOGF("[LINK] init: wifi start\n");
+    err = esp_wifi_start(); // Start Wi-Fi
 
-    if (err != ESP_OK) // Проверяем результат запуска
+    if (err != ESP_OK) // Check the start result
     {
-        std::printf("[ESPNOW] esp_wifi_start: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        return EspNowInitResult::WifiStartFailed;                                 // Возвращаем ошибку запуска
+        ESPNOW_LOGF("[ESPNOW] esp_wifi_start: %s\n", esp_err_to_name(err)); // Log the error
+        cleanup();
+        return EspNowInitResult::WifiStartFailed; // Return the start error
+    }
+    wifiStarted = true;
+
+    ESPNOW_LOGF("[LINK] init: wifi channel\n");
+    err = esp_wifi_set_channel(mDefaultChannel, WIFI_SECOND_CHAN_NONE); // Set the ESP-NOW channel
+    if (err != ESP_OK) // Check the channel setting result
+    {
+        ESPNOW_LOGF("[ESPNOW] esp_wifi_set_channel(%u): %s\n", static_cast<unsigned>(mDefaultChannel), esp_err_to_name(err)); // Log the error
+        cleanup();
+        return EspNowInitResult::WifiChannelFailed; // Return the channel error
     }
 
-    err = esp_wifi_set_channel(mDefaultChannel, WIFI_SECOND_CHAN_NONE); // Устанавливаем канал ESP-NOW
-
-    // Следим за подключением к точке доступа: от этого зависит источник канала.
+    // Track connection to the access point: the channel source depends on it.
+    ESPNOW_LOGF("[LINK] init: wifi event handler\n");
     err = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &EspNowLink::onWifiEvent, this);
 
     if (err != ESP_OK)
     {
-        std::printf("[ESPNOW] esp_event_handler_register: %s\n", esp_err_to_name(err));
-        esp_wifi_stop();
-        esp_wifi_deinit();
+        ESPNOW_LOGF("[ESPNOW] esp_event_handler_register: %s\n", esp_err_to_name(err));
+        cleanup();
         return EspNowInitResult::WifiNetifFailed;
     }
+    handlerRegistered = true;
 
-    if (err != ESP_OK) // Проверяем результат установки канала
+    ESPNOW_LOGF("[LINK] init: esp_now_init\n");
+    err = esp_now_init(); // Initialize ESP-NOW
+
+    if (err != ESP_OK) // Check the ESP-NOW initialization result
     {
-        std::printf("[ESPNOW] esp_wifi_set_channel(%u): %s\n", static_cast<unsigned>(mDefaultChannel), esp_err_to_name(err)); // Выводим ошибку
-        return EspNowInitResult::WifiChannelFailed;                                                                                 // Возвращаем ошибку канала
+        ESPNOW_LOGF("[ESPNOW] esp_now_init: %s\n", esp_err_to_name(err)); // Log the error
+        cleanup();
+        return EspNowInitResult::EspNowInitFailed; // Return the ESP-NOW error
+    }
+    espNowInited = true;
+
+    esp_now_peer_info_t peer{};                    // Create the broadcast peer description
+    std::memcpy(peer.peer_addr, mBroadcastMac, 6); // Copy the broadcast MAC address
+    peer.channel = 0;                              // 0 — current interface channel (needed for channel changes)
+    peer.ifidx = WIFI_IF_STA;                      // Use the Wi-Fi STA interface
+    peer.encrypt = false;                          // Disable encryption for broadcast packets
+
+    ESPNOW_LOGF("[LINK] init: add broadcast peer\n");
+    err = esp_now_add_peer(&peer); // Add the broadcast peer
+
+    if (err != ESP_OK && err != ESP_ERR_ESPNOW_EXIST) // Check the registration result
+    {
+        ESPNOW_LOGF("[ESPNOW] add broadcast peer: %s (%d)\n", esp_err_to_name(err), err); // Log the error
+        cleanup();
+        return EspNowInitResult::EspNowInitFailed; // Return the ESP-NOW error
     }
 
-    err = esp_now_init(); // Инициализируем ESP-NOW
+    ESPNOW_LOGF("[LINK] init: register recv cb\n");
+    instance.store(this);                                   // Save the pointer to the current object
+    err = esp_now_register_recv_cb(&EspNowLink::onReceive); // Register the receive callback
 
-    if (err != ESP_OK) // Проверяем результат инициализации ESP-NOW
+    if (err != ESP_OK) // Check the callback registration result
     {
-        std::printf("[ESPNOW] esp_now_init: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        return EspNowInitResult::EspNowInitFailed;                              // Возвращаем ошибку ESP-NOW
+        ESPNOW_LOGF("[ESPNOW] register callback: %s\n", esp_err_to_name(err)); // Log the error
+        cleanup();
+        return EspNowInitResult::EspNowInitFailed; // Return the ESP-NOW error
     }
 
-    esp_now_peer_info_t peer{};                    // Создаём описание широковещательного получателя
-    std::memcpy(peer.peer_addr, mBroadcastMac, 6); // Копируем широковещательный MAC-адрес
-    peer.channel = 0;                             // 0 — текущий канал интерфейса (нужно для смены канала)
-    peer.ifidx = WIFI_IF_STA;                      // Используем интерфейс Wi-Fi STA
-    peer.encrypt = false;                          // Отключаем шифрование широковещательных пакетов
+    ready.store(true); // Mark ESP-NOW as ready
 
-    err = esp_now_add_peer(&peer); // Добавляем широковещательного получателя
+    ESPNOW_LOGF("[ESPNOW] ready, channel %u\n", static_cast<unsigned>(mDefaultChannel)); // Log success
 
-    if (err != ESP_OK && err != ESP_ERR_ESPNOW_EXIST) // Проверяем результат регистрации
-    {
-        std::printf("[ESPNOW] add broadcast peer: %s (%d)\n", esp_err_to_name(err), err); // Выводим ошибку
-        esp_now_deinit();                                                                 // Освобождаем ESP-NOW
-        return EspNowInitResult::EspNowInitFailed;                                              // Возвращаем ошибку ESP-NOW
-    }
-
-    instance = this;                                        // Сохраняем указатель на текущий объект
-    err = esp_now_register_recv_cb(&EspNowLink::onReceive); // Регистрируем callback приёма
-
-    if (err != ESP_OK) // Проверяем результат регистрации callback
-    {
-        std::printf("[ESPNOW] register callback: %s\n", esp_err_to_name(err)); // Выводим ошибку
-        esp_now_deinit();                                                      // Освобождаем ESP-NOW
-        instance = nullptr;                                                    // Сбрасываем указатель на объект
-        return EspNowInitResult::EspNowInitFailed;                                   // Возвращаем ошибку ESP-NOW
-    }
-
-    ready = true; // Отмечаем ESP-NOW как готовый
-
-    std::printf("[ESPNOW] готов, канал %u\n", static_cast<unsigned>(mDefaultChannel)); // Выводим сообщение об успехе
-
-    return EspNowInitResult::Ok; // Возвращаем успешный результат
+    return EspNowInitResult::Ok; // Return success
 }
-
 bool EspNowLink::isReady() const
 {
     return ready;
@@ -181,18 +265,18 @@ uint8_t EspNowLink::channel() const
 {
     if (!ready)
     {
-        return mDefaultChannel; // Связь ещё не поднята
+        return mDefaultChannel; // Link is not up yet
     }
 
-    uint8_t primary = 0;                               // Первичный канал
-    wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE; // Второй канал не нужен
+    uint8_t primary = 0;                               // Primary channel
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE; // Second channel not needed
 
     if (esp_wifi_get_channel(&primary, &second) != ESP_OK)
     {
-        return mDefaultChannel; // Драйвер не ответил — отдаём свой
+        return mDefaultChannel; // Driver did not respond — return our own
     }
 
-    return primary; // Текущий канал: свой или выданный точкой доступа
+    return primary; // Current channel: our own or the one assigned by the access point
 }
 
 uint8_t EspNowLink::channelDefault() const
@@ -204,29 +288,45 @@ void EspNowLink::onWifiEvent(void *arg, esp_event_base_t, int32_t eventId, void 
 {
     auto *self = static_cast<EspNowLink *>(arg);
 
-    if (self == nullptr)
+    if (self == nullptr || mClosing.load())
     {
+        return;
+    }
+
+    ++mActiveCallbacks;
+    if (mClosing.load())
+    {
+        --mActiveCallbacks;
         return;
     }
 
     if (eventId == WIFI_EVENT_STA_CONNECTED)
     {
-        self->staConnected = true; // Канал теперь задаёт точка доступа
+        self->staConnected.store(true); // The access point now defines the channel
     }
     else if (eventId == WIFI_EVENT_STA_DISCONNECTED)
     {
-        self->staConnected = false; // Отключились — снова свой канал
+        self->staConnected.store(false); // Disconnected — our own channel again
     }
+
+    --mActiveCallbacks;
 }
 
 bool EspNowLink::isStaConnected() const
 {
+    /* The driver query is authoritative: the WIFI_EVENT flag may lag right after
+     * association, which would let ManagerChannelScan allow a scan while connected. */
+    if (ready)
+    {
+        wifi_ap_record_t ap{};
+        return esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+    }
     return staConnected;
 }
 
 ChannelSource EspNowLink::channelSource() const
 {
-    return staConnected ? ChannelSource::AccessPoint : ChannelSource::Default;
+    return isStaConnected() ? ChannelSource::AccessPoint : ChannelSource::Default;
 }
 bool EspNowLink::setChannel(uint8_t channel)
 {
@@ -235,23 +335,23 @@ bool EspNowLink::setChannel(uint8_t channel)
         return false;
     }
 
-    if (channel < 1 || channel > 13) // Диапазон 2.4 ГГц
+    if (channel < 1 || channel > 13) // 2.4 GHz band
     {
-        std::printf("[ESPNOW] недопустимый канал %u\n", static_cast<unsigned>(channel));
+        ESPNOW_LOGF("[ESPNOW] invalid channel %u\n", static_cast<unsigned>(channel));
         return false;
     }
 
-    uint8_t current = 0;                               // Текущий канал
-    wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE; // Второй канал не нужен
+    uint8_t current = 0;                               // Current channel
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE; // Second channel not needed
 
     if (esp_wifi_get_channel(&current, &second) == ESP_OK && current == channel)
     {
-        return true; // Уже на этом канале — переключать нечего
+        return true; // Already on this channel — nothing to switch
     }
 
-    if (staConnected) // Пока подключены к AP, канал задаёт роутер
+    if (isStaConnected()) // While connected to an AP, the router defines the channel
     {
-        std::printf("[ESPNOW] канал задаёт AP, сначала disconnectFromAp()\n");
+        ESPNOW_LOGF("[ESPNOW] channel is set by the AP, call disconnectFromAp() first\n");
         return false;
     }
 
@@ -259,7 +359,7 @@ bool EspNowLink::setChannel(uint8_t channel)
 
     if (err != ESP_OK)
     {
-        std::printf("[ESPNOW] set_channel(%u): %s\n", static_cast<unsigned>(channel), esp_err_to_name(err));
+        ESPNOW_LOGF("[ESPNOW] set_channel(%u): %s\n", static_cast<unsigned>(channel), esp_err_to_name(err));
         return false;
     }
 
@@ -273,26 +373,26 @@ bool EspNowLink::disconnectFromAp()
         return false;
     }
 
-    if (!staConnected)
+    if (!isStaConnected())
     {
-        return true; // Уже не подключены
+        return true; // Already disconnected
     }
 
     const esp_err_t err = esp_wifi_disconnect();
 
     if (err != ESP_OK && err != ESP_ERR_WIFI_NOT_CONNECT)
     {
-        std::printf("[ESPNOW] esp_wifi_disconnect: %s\n", esp_err_to_name(err));
+        ESPNOW_LOGF("[ESPNOW] esp_wifi_disconnect: %s\n", esp_err_to_name(err));
         return false;
     }
 
-    // Ждём, пока драйвер отпустит AP: иначе set_channel не применится.
-    for (int i = 0; i < 200 && staConnected; ++i) // ~2 секунды
+    // Wait for the driver to release the AP, otherwise set_channel will not apply.
+    for (int i = 0; i < 200 && isStaConnected(); ++i) // ~2 seconds
     {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 
-    return !staConnected;
+    return !isStaConnected();
 }
 
 bool EspNowLink::send(const std::vector<uint8_t> &data)
@@ -300,58 +400,171 @@ bool EspNowLink::send(const std::vector<uint8_t> &data)
     return sendTo(mBroadcastMac, data);
 }
 
-bool EspNowLink::sendTo(const uint8_t *mac, const std::vector<uint8_t> &data) // Отправка пакета
+bool EspNowLink::sendTo(const uint8_t *mac, const std::vector<uint8_t> &data) // Send a packet
 {
-    if (!ready || mac == nullptr || data.empty() || data.size() > mMaxPayload) // Проверяем параметры
+    if (!ready || mac == nullptr || data.empty() || data.size() > mMaxPayload) // Check the parameters
     {
-        return false; // Выходим при ошибке
+        return false; // Exit on error
     }
 
-    esp_err_t err = esp_now_send(mac, data.data(), data.size()); // Отправляем пакет
+    std::lock_guard<std::mutex> lock(sendMutex);
 
-    if (err != ESP_OK) // Проверяем результат
+    /* ESP-NOW requires every unicast destination to be registered as a peer;
+     * only the broadcast peer is added at init. Register on demand in a FIFO
+     * buffer of the last 5 destinations (the oldest is removed when it is full). */
+    if ((std::memcmp(mac, mBroadcastMac, 6) != 0) && !ensureUnicastPeer(mac))
     {
-        std::printf("[ESPNOW] Send error: %s (%d)\n", esp_err_to_name(err), err); // Выводим причину
-        return false;                                                              // Сообщаем об ошибке
+        return false;
     }
 
-    return true; // Пакет принят драйвером к отправке
+    esp_err_t err = esp_now_send(mac, data.data(), data.size()); // Send the packet
+
+    if (err != ESP_OK) // Check the result
+    {
+        ESPNOW_LOGF("[ESPNOW] Send error: %s (%d)\n", esp_err_to_name(err), err); // Log the cause
+        return false;                                                              // Report the error
+    }
+
+    return true; // Packet accepted by the driver for transmission
 }
 
-void EspNowLink::onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int dataLen) // Приём ESP-NOW пакета
+bool EspNowLink::ensureUnicastPeer(const uint8_t *mac)
 {
-    if (instance == nullptr || info == nullptr || data == nullptr) // Проверяем указатели
+    for (const auto &cached : mUnicastPeers)
     {
-        return; // Выходим при ошибке
+        if (std::memcmp(cached.data(), mac, 6) == 0)
+        {
+            return true;
+        }
     }
 
-    if (info->src_addr == nullptr || info->des_addr == nullptr) // Проверяем MAC-адреса
+    char peerText[18]{};
+    std::snprintf(peerText, sizeof(peerText), "%02X:%02X:%02X:%02X:%02X:%02X",
+                  mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+    esp_now_peer_info_t peer{};
+    std::memcpy(peer.peer_addr, mac, 6);
+    peer.channel = 0;
+    peer.ifidx = WIFI_IF_STA;
+    peer.encrypt = false;
+
+    while (mUnicastPeers.size() >= mMaxUnicastPeers)
     {
-        return; // Выходим при ошибке
+        const esp_err_t delErr = esp_now_del_peer(mUnicastPeers.front().data());
+        if ((delErr != ESP_OK) && (delErr != ESP_ERR_ESPNOW_NOT_FOUND))
+        {
+            ESPNOW_LOGF("[ESPNOW] del cached peer: %s\n", esp_err_to_name(delErr));
+        }
+        mUnicastPeers.pop_front();
     }
 
-    if (dataLen <= 0 || dataLen > static_cast<int>(mMaxPayload)) // Проверяем размер пакета
+    esp_err_t addErr = esp_now_add_peer(&peer);
+    if ((addErr == ESP_ERR_ESPNOW_FULL) && !mUnicastPeers.empty())
     {
-        return; // Выходим при ошибке
+        // The table may contain peers added outside this cache; free one slot and retry.
+        esp_now_del_peer(mUnicastPeers.front().data());
+        mUnicastPeers.pop_front();
+        addErr = esp_now_add_peer(&peer);
     }
 
-    taskENTER_CRITICAL(&instance->mux); // Блокируем доступ к очереди
-
-    if (instance->count < mQueueSize) // Проверяем наличие свободного места
+    if ((addErr != ESP_OK) && (addErr != ESP_ERR_ESPNOW_EXIST))
     {
-        ReceivedFrame &slot = instance->queue[instance->head]; // Выбираем свободную ячейку
-
-        std::memcpy(slot.srcMac, info->src_addr, 6); // Копируем MAC отправителя
-        std::memcpy(slot.dstMac, info->des_addr, 6); // Копируем MAC получателя
-
-        slot.len = static_cast<uint8_t>(dataLen);                   // Сохраняем размер пакета
-        std::memcpy(slot.data, data, static_cast<size_t>(dataLen)); // Копируем данные
-
-        instance->head = static_cast<uint8_t>((instance->head + 1) % mQueueSize); // Сдвигаем позицию записи
-        ++instance->count;                                                        // Увеличиваем количество пакетов
+        ESPNOW_LOGF("[ESPNOW] add peer %s: %s (%d)\n",
+                    peerText, esp_err_to_name(addErr), addErr);
+        return false;
     }
 
-    taskEXIT_CRITICAL(&instance->mux); // Освобождаем блокировку
+    std::array<uint8_t, 6> entry{};
+    std::memcpy(entry.data(), mac, 6);
+    mUnicastPeers.push_back(entry);
+    return true;
+}
+
+bool EspNowLink::addUnicastPeer(const uint8_t *mac)
+{
+    if (!ready || (mac == nullptr) || mClosing.load() ||
+        (std::memcmp(mac, mBroadcastMac, 6) == 0))
+    {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(sendMutex);
+    return ensureUnicastPeer(mac);
+}
+
+bool EspNowLink::removeUnicastPeer(const uint8_t *mac)
+{
+    if ((mac == nullptr) || (std::memcmp(mac, mBroadcastMac, 6) == 0))
+    {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(sendMutex);
+
+    /* Remove only when the buffer is already full (5 peers). */
+    if (mUnicastPeers.size() < mMaxUnicastPeers)
+    {
+        return false;
+    }
+
+    for (auto it = mUnicastPeers.begin(); it != mUnicastPeers.end(); ++it)
+    {
+        if (std::memcmp(it->data(), mac, 6) == 0)
+        {
+            mUnicastPeers.erase(it);
+            const esp_err_t err = esp_now_del_peer(mac);
+            if ((err != ESP_OK) && (err != ESP_ERR_ESPNOW_NOT_FOUND))
+            {
+                char peerText[18]{};
+                std::snprintf(peerText, sizeof(peerText), "%02X:%02X:%02X:%02X:%02X:%02X",
+                              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+                ESPNOW_LOGF("[ESPNOW] del peer %s: %s (%d)\n", peerText, esp_err_to_name(err), err);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+void EspNowLink::onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int dataLen) // Receive an ESP-NOW packet
+{
+    EspNowLink *self = instance.load();
+    if (self == nullptr || mClosing.load()) // Check the pointers / shutdown state
+    {
+        return; // Exit on error
+    }
+
+    ++mActiveCallbacks;
+    if (mClosing.load()) // Shutdown started while entering the callback
+    {
+        --mActiveCallbacks;
+        return;
+    }
+
+    if (info != nullptr && data != nullptr &&
+        info->src_addr != nullptr && info->des_addr != nullptr &&
+        dataLen > 0 && dataLen <= static_cast<int>(mMaxPayload))
+    {
+        taskENTER_CRITICAL(&self->mux); // Lock access to the queue
+
+        if (self->count < mQueueSize) // Check for a free slot
+        {
+            ReceivedFrame &slot = self->queue[self->head]; // Pick the free slot
+
+            std::memcpy(slot.srcMac, info->src_addr, 6); // Copy the sender MAC
+            std::memcpy(slot.dstMac, info->des_addr, 6); // Copy the receiver MAC
+
+            slot.len = static_cast<uint8_t>(dataLen);                   // Store the packet size
+            std::memcpy(slot.data, data, static_cast<size_t>(dataLen)); // Copy the data
+
+            self->head = static_cast<uint8_t>((self->head + 1) % mQueueSize); // Advance the write position
+            ++self->count;                                                    // Increment the packet count
+        }
+
+        taskEXIT_CRITICAL(&self->mux); // Release the lock
+    }
+
+    --mActiveCallbacks;
 }
 
 std::vector<ReceivedFrame> EspNowLink::read()

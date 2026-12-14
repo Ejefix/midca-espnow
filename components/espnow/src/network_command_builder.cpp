@@ -5,7 +5,7 @@
 
 std::vector<uint8_t> NetworkCommandBuilder::request(NetworkCommand cmd, uint32_t id)
 {
-    if (!isRequest(cmd)) // Запрос должен быть из верхней половины
+    if (!isRequest(cmd)) // A request must come from the upper half
     {
         return {};
     }
@@ -16,6 +16,8 @@ std::vector<uint8_t> NetworkCommandBuilder::request(NetworkCommand cmd, uint32_t
         return discoveryRequest(id);
     case NetworkCommand::RegisterRequest:
         return registerRequest(id);
+    case NetworkCommand::WhitelistRequest:
+        return whitelistRequest(id);
     default:
         return {};
     }
@@ -23,7 +25,7 @@ std::vector<uint8_t> NetworkCommandBuilder::request(NetworkCommand cmd, uint32_t
 
 std::vector<uint8_t> NetworkCommandBuilder::answer(NetworkCommand cmd, uint32_t id, uint8_t channel, ChannelSource source)
 {
-    if (!isAnswer(cmd)) // Ответ должен быть из нижней половины
+    if (!isAnswer(cmd)) // An answer must come from the lower half
     {
         return {};
     }
@@ -44,43 +46,75 @@ std::vector<uint8_t> NetworkCommandBuilder::get_header(NetworkCommand cmd, uint3
     std::vector<uint8_t> data;
     data.reserve(sizeof(uint8_t) + sizeof(id));
 
-    data.push_back(static_cast<uint8_t>(cmd)); // Команда
+    data.push_back(static_cast<uint8_t>(cmd)); // Command
 
-    const auto *bytes = reinterpret_cast<const uint8_t *>(&id); // Байты ID
+    const auto *bytes = reinterpret_cast<const uint8_t *>(&id); // ID bytes
     data.insert(data.end(), bytes, bytes + sizeof(id));
 
     return data;
 }
 
-std::vector<uint8_t> NetworkCommandBuilder::discoveryRequest(uint32_t id) // Запрос обнаружения
+std::vector<uint8_t> NetworkCommandBuilder::discoveryRequest(uint32_t id) // Discovery request
 {
     return get_header(NetworkCommand::DiscoveryRequest, id);
 }
 
-std::vector<uint8_t> NetworkCommandBuilder::registerRequest(uint32_t id) // Запрос регистрации
+std::vector<uint8_t> NetworkCommandBuilder::registerRequest(uint32_t id) // Registration request
 {
-    uint8_t signature[64]; 
+    uint8_t signature[64];
     if (ed25519API::signature(signature) != Ed25519Result::Ok)
     {
         return {};
     }
 
-    std::vector<uint8_t> data = get_header(NetworkCommand::RegisterRequest, id); // Шапка
+    std::vector<uint8_t> data = get_header(NetworkCommand::RegisterRequest, id); // Header
     data.reserve(data.size() + 64);
-    data.insert(data.end(), signature, signature + 64); // Подпись Ed25519
+    data.insert(data.end(), signature, signature + 64); // Ed25519 signature
 
     return data;
 }
 
-std::vector<uint8_t> NetworkCommandBuilder::discoveryResponse(uint32_t id, uint8_t channel, ChannelSource source) // Ответ обнаружения
+std::vector<uint8_t> NetworkCommandBuilder::discoveryResponse(uint32_t id, uint8_t channel, ChannelSource source) // Discovery response
 {
-    std::vector<uint8_t> data = get_header(NetworkCommand::DiscoveryResponse, id); // Шапка
-    data.push_back(channel);                          // Канал
-    data.push_back(static_cast<uint8_t>(source));     // Откуда канал: по умолчанию или от AP
+    std::vector<uint8_t> data = get_header(NetworkCommand::DiscoveryResponse, id); // Header
+    data.push_back(channel);                                                       // Channel
+    data.push_back(static_cast<uint8_t>(source));                                  // Where the channel came from: default or from the AP
     return data;
 }
 
-std::vector<uint8_t> NetworkCommandBuilder::registerResponse(uint32_t id) // Ответ регистрации
+std::vector<uint8_t> NetworkCommandBuilder::registerResponse(uint32_t id) // Registration response
 {
     return get_header(NetworkCommand::RegisterResponse, id);
+}
+
+std::vector<uint8_t> NetworkCommandBuilder::whitelistRequest(uint32_t id) // "Give me your whitelist"
+{
+    return get_header(NetworkCommand::WhitelistRequest, id);
+}
+
+std::vector<uint8_t> NetworkCommandBuilder::whitelistResponse(
+    uint32_t id, const uint64_t list[mWhitelistBatchEntries])
+{
+    if (id == 0) // Reject a request without an identifier
+    {
+        return {};
+    }
+
+    std::vector<uint8_t> data = get_header(NetworkCommand::WhitelistResponse, id);
+    bool ok{false};
+    for (size_t i = 0; i < mWhitelistBatchEntries; ++i)
+    {
+        if (list[i] == 0)
+        {
+            continue;
+        }
+        ok = true;
+        const auto *bytes = reinterpret_cast<const uint8_t *>(&list[i]);
+        data.insert(data.end(), bytes, bytes + sizeof(uint64_t));
+    }
+    if (!ok)
+    {
+        return {};
+    }
+    return data;
 }

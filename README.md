@@ -7,28 +7,114 @@ Part of the [MIDCA](https://midca.by/en/) project — open components of the MID
 ## Features
 
 - `espnowAPI::init(core)` — bring up Wi-Fi STA + ESP-NOW on the given core (0 or 1).
-- `espnowAPI::begin()` — process received frames (call in a loop).
+- `espnowAPI::begin()` — process received frames and feed the scan decision (call in a loop).
 - `espnowAPI::registerESP()` — open a registration window.
 - `espnowAPI::clearWhitelist()` — erase the whitelist.
-- `espnowAPI::scanChannels()` — scan channels.
+- `espnowAPI::setCountry("BY")` — 2.4 GHz country code (needed for channels 12/13).
+- Automatic channel scanning: `ManagerChannelScan` decides when a scan is needed, `ManagerEspNow` starts it; the application only observes the state returned by `begin()`.
+- Whitelist limit: up to 200 MAC addresses (`espnowAPI::max_whitelist`); whitelist is persisted in NVS and synchronized between registered peers.
 - Boot self-check: `ed25519API::signature()` + `ed25519API::verify(ownId, sig)`.
   On mismatch it prints `[ALERT ESPNOW]` and stops — the firmware is for another board.
+
+## Architecture
+
+The public include directory contains only `espnow_api.h` and `espnow_result.h`.
+Everything else lives in `private_include/` (`PRIV_INCLUDE_DIRS`), so the consumer
+cannot reach internal classes or methods.
+
+| Class | Responsibility |
+|---|---|
+| `espnowAPI` (`espnow_api.h`) | Public facade: init/begin/registerESP/clearWhitelist/setCountry, task-stack and whitelist-limit constants. |
+| `ManagerEspNow` | Main manager: tasks (discovery, registration, channel change, whitelist sync), frame dispatch, whitelist storage/merge, protocol handlers, link lifecycle. Only this class is exposed through the facade. |
+| `ManagerChannelScan` | Scan policy: stores the "no peer reply" timer and the scan timeout; peer replies reset the timer; `needScan()` says when a scan is required; `selectChannel()` chooses the target channel. Channel policy is not in `ManagerEspNow`. |
+| `EspNowLink` | Transport only: Wi-Fi STA + ESP-NOW, broadcast/unicast send, receive queue, STA connection state, country, ESP-NOW unicast peer buffer. Knows nothing about frames or scan policy. |
+| `NetworkCommandBuilder` | Stateless frame builder for requests/responses and whitelist batches. |
+
+Test-only hooks are not public: `ManagerEspNow` declares `friend class EspNowTestAccess`
+(defined in `tests/test_access.h`); tests use it to shorten timers and trigger an
+explicit scan.
+
+## Auto scan (ManagerChannelScan)
+
+- `setScanAllowed(!staConnected)`, `setPeersPresent(!whitelistEmpty)`, `setScanTimeout(3 × discovery period)`.
+- Peer replies from an access point reset the timer; other traffic does not.
+- When `scanAllowed && peersPresent && timer expired`, `begin()` logs
+  `ManagerChannelScan: timer expired, starting channel scan` and calls `startScan()`.
+- After the last scanned channel there is a 600 ms grace window (still `Scanning`) so
+  late discovery replies take part in the channel choice.
+- A connected STA never starts a scan (the AP defines its channel).
+- Explicit scan is internal/test-only (`EspNowTestAccess::scanChannels()`); there is no
+  public `scanChannels()` and no `NeedScan` state.
+
+## Whitelist exchange
+
+Protocol (commands 5 and 6; both sent **unicast**):
+
+- `WhitelistRequest (5)`: `cmd + id` (5 bytes). Deliberately unsigned; the receiver
+  accepts it only from a MAC that is already in its whitelist.
+- `WhitelistResponse (6)`: `cmd + id + up to 20 non-zero MACs` (5 + 8 × N bytes, max
+  165 bytes). Frames are batched by 20 entries; there is no chunk metadata and no
+  signature (intentional simplification). A receiver accepts data only from a
+  whitelisted sender and merges every frame immediately:
+  - `std::set` removes duplicates; frames may be repeated, reordered or partially
+    lost — a missing frame is filled by the next sync round;
+  - the receiver's own MAC and zero entries are skipped; the list is capped at
+    `max_whitelist` (200);
+  - every merge that adds a MAC is saved to NVS.
+
+Sync task: every 30 min (production; 15 s in tests) it snapshots the whitelist and
+sends a `WhitelistRequest` to each peer; it does not wait for responses. The response
+is built from a snapshot (whitelist mutex is released before sending), split into
+batches of 20 and sent point-to-point to the requester. A failed/low-rate NVS save is
+retried every 10 s in `begin()` and once in the destructor (`whitelistDirty` +
+`whitelistRetryAtMs`).
+
+Unicast peer buffer: ESP-NOW requires a peer entry for every unicast destination.
+`EspNowLink` keeps the **last 5 added destinations** in a FIFO (`std::deque`):
+
+- `addUnicastPeer(mac)` / `sendTo` ensure the peer exists; if the MAC is absent and
+  the buffer is full, the oldest peer is deleted first and the new one appended;
+- the request's sender is added before a whitelist reply; it stays in the buffer
+  until pushed out by new peers (no removal after sending);
+- `removeUnicastPeer(mac)` still exists, but acts **only when the buffer is full
+  (5 entries)**; otherwise it does nothing.
+
+## Task stacks
+
+Worker tasks and their stacks (defined in `espnow_api.h`):
+
+| Task | Purpose | Stack |
+|---|---|---|
+| `NetworkScan` | periodic peer discovery (`espnowAPI::scanTaskStack`) | 2048 B |
+| whitelist sync | periodic whitelist exchange (`espnowAPI::scanTaskStack`) | 2048 B |
+| `RegisterTask` | registration window (`espnowAPI::registerTaskStack`) | 2048 B |
+| `change_channel` | channel scanning (`espnowAPI::channelTaskStack`) | 2048 B |
+
+If the work runs in the main task (`main`/`app_main`), set the main task stack to
+**at least 6144 bytes** (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`):
+
+```cpp
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+```
 
 ## Layout
 
 ```
 ESP_NOW/
 ├── CMakeLists.txt                  project (ESP-IDF)
-├── components/espnow/              the reusable component
-│   ├── include/
-│   │   ├── espnow.h                C++ facade (namespace espnowAPI)
+├── components/espnow/              reusable component
+│   ├── include/                    public headers only
+│   │   ├── espnow_api.h            public C++ facade (namespace espnowAPI)
+│   │   └── espnow_result.h
+│   ├── private_include/            internal headers (PRIV_INCLUDE_DIRS)
+│   │   ├── espnow_log.h
 │   │   ├── esp_now_link.h
-│   │   ├── manager_esp_now.h
 │   │   ├── manager_channel_scan.h
-│   │   ├── network_command_builder.h
-│   │   └── init_result.h
+│   │   ├── manager_esp_now.h
+│   │   └── network_command_builder.h
 │   └── src/
-└── main/                           boot self-check + main loop
+├── main/                           boot self-check + demo/test loop
+└── tests/                          host, target and multi-board role tests
 ```
 
 ## API
@@ -36,13 +122,35 @@ ESP_NOW/
 ```cpp
 namespace espnowAPI
 {
-    EspNowInitResult init(int core);   // Wi-Fi STA + ESP-NOW on core 0/1
-    void begin();                      // process received frames
-    EspNowInitResult registerESP();    // open a registration window
-    void clearWhitelist();             // erase the whitelist
-    void scanChannels();               // scan channels
+    enum class EspNowState : uint8_t { Normal, Registering, Scanning };
+
+    inline constexpr uint32_t scanTaskStack = 2048;      // NetworkScan + whitelist sync
+    inline constexpr uint32_t registerTaskStack = 2048;  // RegisterTask
+    inline constexpr uint32_t channelTaskStack = 2048;   // change_channel
+    inline constexpr uint32_t max_whitelist = 200;
+
+    EspNowInitResult init(int core);          // Wi-Fi STA + ESP-NOW on core 0/1
+    EspNowState begin();                      // process frames, auto-scan, return state
+    EspNowInitResult registerESP(int sec = 180);
+    void clearWhitelist();                    // erase the whitelist (and NVS copy)
+    void setCountry(const char *code);        // 2.4 GHz country; call before init()
 }
 ```
+
+`begin()` never returns a "need scan" state: scanning is automatic. The application
+only uses `Normal` / `Registering` / `Scanning` for logging or UI.
+
+## Tests
+
+See [tests/README.md](tests/README.md) and [tests/FINDINGS.md](tests/FINDINGS.md).
+
+- Host: **3/3** (`ManagerChannelScan` decisions, `NetworkCommandBuilder` incl. new whitelist frames).
+- Target: app with 9 tests builds; last recorded hardware run was **9/9** before the
+  whitelist protocol simplification — re-run pending.
+- Role run (2026-12-14, 2 min, 3 S3 boards: PLAIN1/STA1/PLAIN2): **48/48**, all
+  registered, whitelist size 2, whitelist sync over the new format, automatic scan
+  caught the initial router channel 4. Dynamic channel changes and >5-peer eviction
+  are not covered by that run yet.
 
 ## Dependencies
 

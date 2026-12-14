@@ -1,0 +1,9 @@
+# ESP-NOW target test app: ESP32-S3 with the built-in USB-Serial/JTAG console.
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Unity + the espnow manager need a comfortable main task stack.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# Unity test registration/running helpers (unity_run_all_tests).
+CONFIG_UNITY_ENABLE_IDF_TEST_RUNNER=y

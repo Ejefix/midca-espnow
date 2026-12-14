@@ -19,7 +19,8 @@ enum class EspNowInitResult : uint8_t
     EspNowSendFailed,  // failed to send a frame
     CoreError,          // invalid core (only 0 or 1)
     InitError,
-    StorageFailed       // whitelist storage (NVS) is not available
+    StorageFailed,      // whitelist storage (NVS) is not available
+    WhitelistSizeError  // whitelist limit reached (espnowAPI::max_whitelist)
 };
 
 /* Error text for logs. */

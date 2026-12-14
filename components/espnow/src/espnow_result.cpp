@@ -26,9 +26,11 @@ const char *espNowInitResultText(EspNowInitResult result)
         return "CoreError";
     case EspNowInitResult::InitError:
         return "InitError";
-    case EspNowInitResult::StorageFailed:
-        return "StorageFailed";
-    default:
+      case EspNowInitResult::StorageFailed:
+          return "StorageFailed";
+      case EspNowInitResult::WhitelistSizeError:
+          return "WhitelistSizeError";
+      default:
         return "Unknown";
     }
 }

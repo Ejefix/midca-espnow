@@ -19,6 +19,8 @@ sdkconfig.bak-*
 sdkconfig.defaults.bak-*
 *.bak-*
 *.log
+__pycache__/
+*.pyc
 
 # Ключи производителя (открытый нужен для сборки, в git не кладём).
 

@@ -1,13 +1,15 @@
 idf_component_register(
     SRCS
-        "src/espnow_api.cpp"
-        "src/espnow_result.cpp"
+          "src/espnow_api.cpp"
+          "src/espnow_result.cpp"
         "src/esp_now_link.cpp"
         "src/manager_esp_now.cpp"
         "src/manager_channel_scan.cpp"
         "src/network_command_builder.cpp"
-    INCLUDE_DIRS
-        "include"
+      INCLUDE_DIRS
+          "include"
+      PRIV_INCLUDE_DIRS
+          "private_include"
     REQUIRES
         esp_wifi
         esp_event
