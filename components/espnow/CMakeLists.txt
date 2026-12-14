@@ -15,10 +15,10 @@ idf_component_register(
         esp_event
         esp_netif
         esp_hw_support
-        esp_system
-        nvs_flash
-        spiffs
-        freertos
+          esp_system
+          nvs_flash
+          spiffs
+          freertos
         esp_timer
     PRIV_REQUIRES
         ed25519

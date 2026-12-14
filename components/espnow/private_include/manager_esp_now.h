@@ -107,11 +107,14 @@ private:
   static std::atomic<uint32_t> mWhitelistSyncIntervalMs; // default 30 min
 
   /*
-   * The whitelist is stored in NVS (namespace "espnow", key "whitelist"):
+   * The whitelist is stored as a file on SPIFFS: /spiffs/whitelistEspNow.bin
+   * (partition label "spiffs"). The application decides whether to mount SPIFFS;
+   * the component never mounts it. If SPIFFS is not mounted, the whitelist works
+   * in RAM only: load/save print a warning and do nothing.
    * loadWhitelist — read at startup (called from init());
    * saveWhitelist — write (called right after adding a MAC).
-   * A write error does not crash the firmware: the list stays in RAM, is marked
-   * dirty, and the write is retried later (begin()/destructor).
+   * A mounted write error keeps the list in RAM, marks it dirty, and retries later
+   * (begin()/destructor).
    */
   bool loadWhitelist();
   bool saveWhitelist();

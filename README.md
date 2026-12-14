@@ -12,7 +12,7 @@ Part of the [MIDCA](https://midca.by/en/) project — open components of the MID
 - `espnowAPI::clearWhitelist()` — erase the whitelist.
 - `espnowAPI::setCountry("BY")` — 2.4 GHz country code (needed for channels 12/13).
 - Automatic channel scanning: `ManagerChannelScan` decides when a scan is needed, `ManagerEspNow` starts it; the application only observes the state returned by `begin()`.
-- Whitelist limit: up to 200 MAC addresses (`espnowAPI::max_whitelist`); whitelist is persisted in NVS and synchronized between registered peers.
+- Whitelist limit: up to 200 MAC addresses (`espnowAPI::max_whitelist`); the list is synchronized between registered peers and can optionally be persisted in a SPIFFS file when the application mounts SPIFFS.
 - Boot self-check: `ed25519API::signature()` + `ed25519API::verify(ownId, sig)`.
   On mismatch it prints `[ALERT ESPNOW]` and stops — the firmware is for another board.
 
@@ -61,14 +61,16 @@ Protocol (commands 5 and 6; both sent **unicast**):
     lost — a missing frame is filled by the next sync round;
   - the receiver's own MAC and zero entries are skipped; the list is capped at
     `max_whitelist` (200);
-  - every merge that adds a MAC is saved to NVS.
+  - every merge that adds a MAC calls `saveWhitelist()`: if the application has
+    mounted SPIFFS, the list is written to `/spiffs/whitelistEspNow.bin`; otherwise
+    a warning is printed and the list stays in RAM only.
 
 Sync task: every 30 min (production; 15 s in tests) it snapshots the whitelist and
 sends a `WhitelistRequest` to each peer; it does not wait for responses. The response
 is built from a snapshot (whitelist mutex is released before sending), split into
-batches of 20 and sent point-to-point to the requester. A failed/low-rate NVS save is
-retried every 10 s in `begin()` and once in the destructor (`whitelistDirty` +
-`whitelistRetryAtMs`).
+batches of 20 and sent point-to-point to the requester. A failed/low-rate SPIFFS save
+(only when mounted) is retried every 10 s in `begin()` and once in the destructor
+(`whitelistDirty` + `whitelistRetryAtMs`).
 
 Unicast peer buffer: ESP-NOW requires a peer entry for every unicast destination.
 `EspNowLink` keeps the **last 5 added destinations** in a FIFO (`std::deque`):
@@ -79,6 +81,38 @@ Unicast peer buffer: ESP-NOW requires a peer entry for every unicast destination
   until pushed out by new peers (no removal after sending);
 - `removeUnicastPeer(mac)` still exists, but acts **only when the buffer is full
   (5 entries)**; otherwise it does nothing.
+
+## Whitelist storage (SPIFFS, optional)
+
+The component **never mounts SPIFFS itself**. The application decides:
+
+* **SPIFFS mounted** (partition label `spiffs`, base path `/spiffs`) before
+  `espnowAPI::init()`: `loadWhitelist()` reads `/spiffs/whitelistEspNow.bin`, and
+  `saveWhitelist()` writes it after every added MAC, on `clearWhitelist()`, on retry
+  and in the destructor. File format: `"WLST"` + version (1 B) + count (uint16) +
+  count × 6-byte MAC; at 200 entries the file is ~1.2 KB. A corrupt/incomplete file or
+  a missing file is reported as a warning and the list starts empty.
+* **SPIFFS not mounted**: the whitelist works in RAM only. `loadWhitelist()` prints
+  `SPIFFS partition "spiffs" is not mounted; starting empty (RAM only)`;
+  `saveWhitelist()` prints `... not saving (RAM only)` and returns without writing.
+  No abort, no error code — the list is simply rebuilt after the next registration.
+
+The application can add a SPIFFS partition and mount it, for example:
+
+```cpp
+esp_vfs_spiffs_conf_t cfg{};
+cfg.base_path = "/spiffs";
+cfg.partition_label = "spiffs";
+cfg.max_files = 4;
+cfg.format_if_mount_failed = true;
+esp_vfs_spiffs_register(&cfg);   // before espnowAPI::init()
+```
+
+Default NVS (`nvs` partition) is still used by Wi-Fi/system; the whitelist does not
+live there. In this repository's `main`/`tests` the applications intentionally do
+**not** mount SPIFFS (development/RAM-only mode): the warning is expected, nothing is
+saved, and no extra partition is required. To enable persistence in a product, add a
+`spiffs` partition (256 KB is plenty) and mount it in the application.
 
 ## Task stacks
 
@@ -133,7 +167,7 @@ namespace espnowAPI
     EspNowInitResult init(int core);          // Wi-Fi STA + ESP-NOW on core 0/1
     EspNowState begin();                      // process frames, auto-scan, return state
     EspNowInitResult registerESP(int sec = 180);
-    void clearWhitelist();                    // erase the whitelist (and NVS copy)
+    void clearWhitelist();                    // erase the whitelist (and SPIFFS file if mounted)
     void setCountry(const char *code);        // 2.4 GHz country; call before init()
 }
 ```
@@ -148,10 +182,13 @@ See [tests/README.md](tests/README.md) and [tests/FINDINGS.md](tests/FINDINGS.md
 - Host: **3/3** (`ManagerChannelScan` decisions, `NetworkCommandBuilder` incl. new whitelist frames).
 - Target: app with 9 tests builds; last recorded hardware run was **9/9** before the
   whitelist protocol simplification — re-run pending.
-- Role run (2026-12-14, 2 min, 3 S3 boards: PLAIN1/STA1/PLAIN2): **48/48**, all
-  registered, whitelist size 2, whitelist sync over the new format, automatic scan
-  caught the initial router channel 4. Dynamic channel changes and >5-peer eviction
-  are not covered by that run yet.
+- Role run (2026-12-14, 2 min, 4 captured boards: COM8 new S3 PLAIN1, COM12 STA1,
+  COM13 PLAIN2, COM3 WROOM STA2 + one old-firmware board on air): **80/80** in
+  RAM-only mode (SPIFFS not mounted; warnings present, nothing saved), whitelist
+  size 4, periodic clear before each registration cycle, auto-scan caught channel 4.
+  A 600-minute overnight run was started on the same setup; logs are kept in the
+  workspace (`espnow_logs/overnight_20261214`). Dynamic channel changes and
+  >5-peer FIFO eviction are still not covered.
 
 ## Dependencies
 

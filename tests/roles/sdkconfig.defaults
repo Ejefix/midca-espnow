@@ -1,4 +1,8 @@
 # Multi-board ESP-NOW role test app (AP / STA / PLAIN).
 CONFIG_IDF_TARGET="esp32s3"
-CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# Dual console for the S3 role boards:
+#   primary UART0            -> CH343 USB-UART board (COM8, MAC D8:85:AC:CB:24:00)
+#   secondary USB-Serial-JTAG -> native-USB boards (COM11/COM12/COM13)
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

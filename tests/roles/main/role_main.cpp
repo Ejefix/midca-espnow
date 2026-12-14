@@ -21,6 +21,7 @@
  *
  * Roles (fixed by MAC):
  *   PLAIN1 COM11 d8:85:ac:cb:22:04  S3, no router connection, ESP-NOW node A
+ *   PLAIN1 COM8  d8:85:ac:cb:24:00  S3, second PLAIN1 board (same role), node A
  *   STA1   COM12 d8:85:ac:ca:10:04  S3, connected to router "Asterix", node B
  *   PLAIN2 COM13 d8:85:ac:cb:91:44  S3, no router connection, ESP-NOW node C
  *   STA2   COM3  4c:c3:82:c3:21:00  classic ESP32 WROOM, connected to router, node D
@@ -90,6 +91,7 @@ namespace
     const char *detectRole()
     {
         static const uint8_t plain1Mac[6] = {0xD8, 0x85, 0xAC, 0xCB, 0x22, 0x04};
+        static const uint8_t plain1bMac[6] = {0xD8, 0x85, 0xAC, 0xCB, 0x24, 0x00};
         static const uint8_t sta1Mac[6] = {0xD8, 0x85, 0xAC, 0xCA, 0x10, 0x04};
         static const uint8_t plain2Mac[6] = {0xD8, 0x85, 0xAC, 0xCB, 0x91, 0x44};
         static const uint8_t sta2Mac[6] = {0x4C, 0xC3, 0x82, 0xC3, 0x21, 0x00};
@@ -99,7 +101,8 @@ namespace
         std::printf("[ROLE] MAC %02X:%02X:%02X:%02X:%02X:%02X\n",
                     mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
-        if (std::memcmp(mac, plain1Mac, sizeof(mac)) == 0)
+        if ((std::memcmp(mac, plain1Mac, sizeof(mac)) == 0) ||
+            (std::memcmp(mac, plain1bMac, sizeof(mac)) == 0))
         {
             return "PLAIN1";
         }
@@ -264,6 +267,11 @@ namespace
 
                 if (now >= nextRegisterAt)
                 {
+                    /* Test mode: clear the whitelist periodically (each registration
+                     * cycle) so the list is rebuilt from scratch and cannot grow
+                     * across cycles. With SPIFFS not mounted it stays in RAM only. */
+                    espnowAPI::clearWhitelist();
+                    logLine("cycle: periodic whitelist cleared");
                     const EspNowInitResult rr = espnowAPI::registerESP(mRegisterSec);
                     logLine("cycle: register (%d s) -> %s", mRegisterSec, espNowInitResultText(rr));
                     nextRegisterAt += mCycleMs;
@@ -325,6 +333,8 @@ namespace
             {
                 if (now >= nextRegisterAt)
                 {
+                    espnowAPI::clearWhitelist();
+                    logLine("cycle: periodic whitelist cleared");
                     const EspNowInitResult rr = espnowAPI::registerESP(mRegisterSec);
                     logLine("cycle: register (%d s) -> %s", mRegisterSec, espNowInitResultText(rr));
                     nextRegisterAt += mCycleMs;

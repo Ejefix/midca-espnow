@@ -9,8 +9,7 @@
 #include "esp_random.h"
 #include <vector>
 
-#include "nvs.h"
-#include "nvs_flash.h"
+#include "esp_spiffs.h"
 #include "ed25519_api.h"
 
 namespace
@@ -29,12 +28,17 @@ namespace
         return buf;
     }
 
-    /* The whitelist is stored in NVS (namespace "espnow", key "whitelist"):
-     * NVS is available in any build, but a 2 MB flash may have no SPIFFS partition.
-     * A write failure does not crash the firmware: the list stays in RAM and is marked
-     * dirty; the write is retried from begin() (at most once every 10 s). */
-    constexpr const char *mWlNamespace = "espnow";
-    constexpr const char *mWlKey = "whitelist";
+    /* The whitelist is a file on SPIFFS:
+     *   /spiffs/whitelistEspNow.bin
+     * The application decides whether to mount SPIFFS (partition label "spiffs").
+     * If it is not mounted, the whitelist works in RAM only: load warns and starts
+     * empty, save warns and does nothing. No error/abort in that case.
+     * File format: "WLST" + version (1 byte) + count (uint16) + count × 6-byte MAC.
+     * A mounted write failure keeps the list dirty; begin() retries every 10 s. */
+constexpr const char *mWlPath = "/spiffs/whitelistEspNow.bin";
+constexpr const char *mWlSpiffsPartition = "spiffs";
+constexpr uint8_t mWlMagic[4] = {'W', 'L', 'S', 'T'};
+constexpr uint8_t mWlVersion = 1;
 } // namespace
 
 std::atomic<uint32_t> ManagerEspNow::mWhitelistSyncIntervalMs{30u * 60u * 1000u};
@@ -96,7 +100,7 @@ EspNowInitResult ManagerEspNow::init(int core) // Initialize the manager
 
     if (!loadWhitelist())
     {
-        ESPNOW_LOGF("[ESPNOW] whitelist: failed to read from NVS\n");
+        ESPNOW_LOGF("[ESPNOW] whitelist: failed to read from SPIFFS\n");
         return EspNowInitResult::StorageFailed;
     }
     ESPNOW_LOGF("[ESPNOW] init: whitelist ok\n");
@@ -482,7 +486,7 @@ ManagerEspNow::Mode ManagerEspNow::begin() // Received frame dispatcher
     {
         if (saveWhitelist())
         {
-            ESPNOW_LOGF("[ESPNOW] whitelist: deferred NVS save completed\n");
+            ESPNOW_LOGF("[ESPNOW] whitelist: deferred SPIFFS save completed\n");
         }
     }
 
@@ -584,12 +588,9 @@ void ManagerEspNow::onRegisterRequest(const ReceivedFrame &packet, uint32_t id) 
         return;
     }
 
-    if (added) // New MAC — save to NVS immediately
+    if (added) // New MAC — save to SPIFFS immediately (if mounted)
     {
-        if (!saveWhitelist())
-        {
-            ESPNOW_LOGF("[ESPNOW] whitelist: failed to save to NVS, will retry later\n");
-        }
+        saveWhitelist();
     }
 
     ESPNOW_LOGF("[ESPNOW %u.%03u] RX registration: request from %s, signature OK, whitelist: %zu addresses\n",
@@ -1063,10 +1064,7 @@ void ManagerEspNow::clear_whitelist()
         whitelistDirty = true;
     }
 
-    if (!saveWhitelist())
-    {
-        ESPNOW_LOGF("[ESPNOW] whitelist: failed to save empty list, will retry later\n");
-    }
+    saveWhitelist();
 
     /* Nobody to look for: ManagerChannelScan stops considering a scan needed. */
     registrator.setPeersPresent(false);
@@ -1111,65 +1109,63 @@ uint32_t ManagerEspNow::hashCommandId() const
     return hash;
 }
 
-bool ManagerEspNow::loadWhitelist() // Read the whitelist from NVS
+bool ManagerEspNow::loadWhitelist()
 {
-    nvs_handle_t handle{};
-    esp_err_t err = nvs_open(mWlNamespace, NVS_READONLY, &handle);
+    std::vector<uint64_t> macs;
 
-    if (err == ESP_ERR_NVS_NOT_FOUND)
+    if (!esp_spiffs_mounted(mWlSpiffsPartition))
     {
-        ESPNOW_LOGF("[ESPNOW] whitelist: NVS is empty, starting with an empty list\n");
+        ESPNOW_LOGF("[ESPNOW] whitelist: SPIFFS partition \"%s\" is not mounted; starting empty (RAM only)\n",
+                    mWlSpiffsPartition);
+        std::lock_guard<std::mutex> lock(whitelistMutex);
+        whitelist.clear();
+        whitelistDirty = false;
         return true;
     }
-    if (err != ESP_OK)
-    {
-        ESPNOW_LOGF("[ESPNOW] whitelist: nvs_open: %s\n", esp_err_to_name(err));
-        return false;
-    }
 
-    size_t size = 0;
-    err = nvs_get_blob(handle, mWlKey, nullptr, &size);
-
-    if (err == ESP_ERR_NVS_NOT_FOUND)
+    FILE *file = std::fopen(mWlPath, "rb");
+    if (file == nullptr)
     {
-        nvs_close(handle);
-        ESPNOW_LOGF("[ESPNOW] whitelist: NVS is empty, starting with an empty list\n");
+        ESPNOW_LOGF("[ESPNOW] whitelist: file %s not found; starting empty\n", mWlPath);
+        std::lock_guard<std::mutex> lock(whitelistMutex);
+        whitelist.clear();
+        whitelistDirty = false;
         return true;
     }
-    if (err != ESP_OK)
-    {
-        ESPNOW_LOGF("[ESPNOW] whitelist: nvs_get_blob: %s\n", esp_err_to_name(err));
-        nvs_close(handle);
-        return false;
-    }
 
-    if (((size % sizeof(uint64_t)) != 0) || (size > espnowAPI::max_whitelist * sizeof(uint64_t)))
+    uint8_t magic[4]{};
+    uint8_t version = 0;
+    uint16_t count = 0;
+    const bool headerOk =
+        (std::fread(magic, 1, sizeof(magic), file) == sizeof(magic)) &&
+        (std::memcmp(magic, mWlMagic, sizeof(magic)) == 0) &&
+        (std::fread(&version, 1, sizeof(version), file) == sizeof(version)) &&
+        (version == mWlVersion) &&
+        (std::fread(&count, 1, sizeof(count), file) == sizeof(count));
+
+    if (headerOk && (count <= espnowAPI::max_whitelist))
     {
-        ESPNOW_LOGF("[ESPNOW] whitelist: corrupt size %u, starting with an empty list\n",
-                    static_cast<unsigned>(size));
-        nvs_close(handle);
+        macs.reserve(count);
+        for (uint16_t i = 0; i < count; ++i)
         {
-            std::lock_guard<std::mutex> lock(whitelistMutex);
-            whitelist.clear();
-            whitelistDirty = false;
-        }
-        return true;
-    }
-
-    std::vector<uint64_t> macs(size / sizeof(uint64_t));
-
-    if (!macs.empty())
-    {
-        err = nvs_get_blob(handle, mWlKey, macs.data(), &size);
-        if (err != ESP_OK)
-        {
-            ESPNOW_LOGF("[ESPNOW] whitelist: nvs_get_blob: %s\n", esp_err_to_name(err));
-            nvs_close(handle);
-            return false;
+            uint8_t bytes[6]{};
+            if (std::fread(bytes, 1, sizeof(bytes), file) != sizeof(bytes))
+            {
+                macs.clear();
+                break;
+            }
+            uint64_t mac = 0;
+            std::memcpy(&mac, bytes, sizeof(bytes));
+            macs.push_back(mac);
         }
     }
+    std::fclose(file);
 
-    nvs_close(handle);
+    if (!headerOk || (macs.size() != count))
+    {
+        ESPNOW_LOGF("[ESPNOW] whitelist: file %s is corrupt or incomplete; starting empty\n", mWlPath);
+        macs.clear();
+    }
 
     {
         std::lock_guard<std::mutex> lock(whitelistMutex);
@@ -1181,40 +1177,59 @@ bool ManagerEspNow::loadWhitelist() // Read the whitelist from NVS
         whitelistDirty = false;
     }
 
-    ESPNOW_LOGF("[ESPNOW] whitelist loaded from NVS: %zu addresses\n", macs.size());
+    ESPNOW_LOGF("[ESPNOW] whitelist loaded from SPIFFS: %zu addresses\n", macs.size());
     return true;
 }
 
-bool ManagerEspNow::saveWhitelist() // Write the whitelist to NVS
+bool ManagerEspNow::saveWhitelist()
 {
-    /* Snapshot under the mutex; NVS is written without holding the lock. */
+    if (!esp_spiffs_mounted(mWlSpiffsPartition))
+    {
+        ESPNOW_LOGF("[ESPNOW] whitelist: SPIFFS partition \"%s\" is not mounted; not saving (RAM only)\n",
+                    mWlSpiffsPartition);
+        whitelistDirty.store(false);
+        return false;
+    }
+
+    /* Snapshot under the mutex; the file is written without holding the lock. */
     std::vector<uint64_t> macs;
     {
         std::lock_guard<std::mutex> lock(whitelistMutex);
         macs.assign(whitelist.begin(), whitelist.end());
     }
 
-    nvs_handle_t handle{};
-    esp_err_t err = nvs_open(mWlNamespace, NVS_READWRITE, &handle);
-
-    if (err != ESP_OK)
+    FILE *file = std::fopen(mWlPath, "wb");
+    if (file == nullptr)
     {
-        ESPNOW_LOGF("[ESPNOW] whitelist: nvs_open: %s\n", esp_err_to_name(err));
+        ESPNOW_LOGF("[ESPNOW] whitelist: cannot open %s for writing\n", mWlPath);
         whitelistDirty.store(true);
         whitelistRetryAtMs.store(uptimeMs() + 10000);
         return false;
     }
 
-    err = nvs_set_blob(handle, mWlKey, macs.data(), macs.size() * sizeof(uint64_t));
-    if (err == ESP_OK)
-    {
-        err = nvs_commit(handle);
-    }
-    nvs_close(handle);
+    const uint16_t count = static_cast<uint16_t>(macs.size());
+    bool ok = (std::fwrite(mWlMagic, 1, sizeof(mWlMagic), file) == sizeof(mWlMagic)) &&
+              (std::fwrite(&mWlVersion, 1, sizeof(mWlVersion), file) == sizeof(mWlVersion)) &&
+              (std::fwrite(&count, 1, sizeof(count), file) == sizeof(count));
 
-    if (err != ESP_OK)
+    for (uint64_t mac : macs)
     {
-        ESPNOW_LOGF("[ESPNOW] whitelist: write to NVS: %s\n", esp_err_to_name(err));
+        uint8_t bytes[6]{};
+        std::memcpy(bytes, &mac, sizeof(bytes));
+        if (std::fwrite(bytes, 1, sizeof(bytes), file) != sizeof(bytes))
+        {
+            ok = false;
+            break;
+        }
+    }
+    if (std::fclose(file) != 0)
+    {
+        ok = false;
+    }
+
+    if (!ok)
+    {
+        ESPNOW_LOGF("[ESPNOW] whitelist: failed to write %s\n", mWlPath);
         whitelistDirty.store(true);
         whitelistRetryAtMs.store(uptimeMs() + 10000);
         return false;
@@ -1222,15 +1237,11 @@ bool ManagerEspNow::saveWhitelist() // Write the whitelist to NVS
 
     {
         std::lock_guard<std::mutex> lock(whitelistMutex);
-        /* If the list was changed while writing — leave it dirty,
-         * the write will be retried. */
-        if (whitelist.size() == macs.size())
-        {
-            whitelistDirty.store(false);
-        }
+        /* If the list changed while writing, leave it dirty so begin() retries. */
+        whitelistDirty.store(whitelist.size() != macs.size());
     }
 
-    ESPNOW_LOGF("[ESPNOW] whitelist saved to NVS: %zu addresses\n", macs.size());
+    ESPNOW_LOGF("[ESPNOW] whitelist saved to SPIFFS: %zu addresses\n", macs.size());
     return true;
 }
 

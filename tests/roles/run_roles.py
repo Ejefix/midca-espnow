@@ -3,6 +3,7 @@
 
 Roles (fixed by MAC):
   PLAIN1 COM11 d8:85:ac:cb:22:04  S3, no router connection, ESP-NOW node A
+  PLAIN1 COM8  d8:85:ac:cb:24:00  S3, second PLAIN1 board (same role), node A
   STA1   COM12 d8:85:ac:ca:10:04  S3, connected to router "Asterix"/"09090909", node B
   PLAIN2 COM13 d8:85:ac:cb:91:44  S3, no router connection, node C
   STA2   COM3  4c:c3:82:c3:21:00  optional classic ESP32 WROOM, connected to router, node D
@@ -16,6 +17,10 @@ that both PLAIN boards catch up with every router channel change observed in the
 Whitelist sync sends up to 20 MACs per frame (no chunks/signature); every frame is
 merged immediately and duplicates are ignored.
 
+An optional extra on-air board (old firmware, no serial capture) can be passed with
+--extra-peers; it participates in registration/whitelist, so the expected whitelist
+size becomes (captured boards - 1 + extra peers).
+
 Usage:
   <idf python> tests/roles/run_roles.py --minutes 60 --windows
 """
@@ -28,6 +33,7 @@ import threading
 import time
 
 import serial
+from serial.tools import list_ports
 
 ALL_ROLES = (
     ("PLAIN1", "COM11", "D8:85:AC:CB:22:04"),
@@ -36,6 +42,13 @@ ALL_ROLES = (
     ("STA2", "COM3", "4C:C3:82:C3:21:00"),
 )
 ROLES = ALL_ROLES
+ROLE_MACS = {
+    "PLAIN1": ("D8:85:AC:CB:22:04", "D8:85:AC:CB:24:00"),
+    "STA1": ("D8:85:AC:CA:10:04",),
+    "PLAIN2": ("D8:85:AC:CB:91:44",),
+    "STA2": ("4C:C3:82:C3:21:00",),
+}
+EXTRA_PEERS = ()
 PLAIN_ROLES = ("PLAIN1", "PLAIN2")
 STA_ROLES = ("STA1", "STA2")
 
@@ -56,6 +69,13 @@ class Reader(threading.Thread):
         self.ready = threading.Event()
         self.error = None
         self.ser = None
+        self.ch343 = False
+        try:
+            for p in list_ports.comports():
+                if (p.device == port) and ("1A86" in (p.hwid or "").upper()):
+                    self.ch343 = True
+        except Exception:  # noqa: BLE001
+            pass
 
     def run(self):
         try:
@@ -88,7 +108,9 @@ class Reader(threading.Thread):
 
 
 def reset_all(readers):
-    serials = [r.ser for r in readers if r.ser is not None]
+    # CH343 boards reset when the port is opened; an extra RTS pulse causes a
+    # second boot in the log. Native-USB and CP210x boards need the manual reset.
+    serials = [r.ser for r in readers if (r.ser is not None) and not r.ch343]
     time.sleep(0.4)
     for s in serials:
         s.rts = True
@@ -307,17 +329,27 @@ def analyze(logs):
 
     for role, _port, mac in ROLES:
         text = logs.get(role, "")
-        check(("MAC %s" % mac) in text, "%s: role selected for MAC %s" % (role, mac))
+        expected_macs = ROLE_MACS.get(role, (mac,))
+        check(any(("MAC %s" % m) in text for m in expected_macs),
+              "%s: role selected for MAC %s" % (role, " or ".join(expected_macs)))
         check(len(re.findall(r"===== ESP-NOW role test start =====", text)) == 1,
               "%s: started exactly once (no unexpected reboot)" % role)
         check(not CRASH_RE.search(text), "%s: no panic/crash" % role)
         check(has(role, r"espnowAPI::init: Ok"), "%s: espnow init succeeds" % role)
         check(has(role, r"initial whitelist cleared"), "%s: initial whitelist cleared" % role)
         check(has(role, r"cycle: register \(30 s\) -> Ok"), "%s: 30 s registration starts" % role)
+        check(has(role, r"cycle: periodic whitelist cleared"),
+              "%s: whitelist is cleared before the next registration cycle" % role)
         check(has(role, r"state: Registering"), "%s: registration window opened" % role)
-        expected_wl = len(ROLES) - 1
-        check(has(role, r"whitelist saved to NVS: %d addresses" % expected_wl),
-              "%s: whitelist saved with %d addresses" % (role, expected_wl))
+        expected_wl = len(ROLES) - 1 + len(EXTRA_PEERS)
+        check(has(role, r'SPIFFS partition "spiffs" is not mounted'),
+              "%s: development mode works in RAM (SPIFFS not mounted)" % role)
+        check(has(role, r"not saving \(RAM only\)"),
+              "%s: whitelist save is skipped without SPIFFS" % role)
+        check(has(role, r"RX registration: request from [0-9A-F:]+, signature OK, whitelist: %d addresses" % expected_wl),
+              "%s: RAM whitelist has %d addresses" % (role, expected_wl))
+        check(not has(role, r"whitelist saved to SPIFFS"),
+              "%s: nothing is written to SPIFFS in development mode" % role)
         check(has(role, r"whitelist sync: start round"), "%s: whitelist sync rounds run" % role)
         check(has(role, r"whitelist sync: TX list to "),
               "%s: responds with its whitelist to sync requests" % role)
@@ -364,17 +396,20 @@ def main():
     parser.add_argument("--log-dir", default=os.path.join(os.path.expanduser("~"), "roles_logs"))
     parser.add_argument("--ports", default="COM11,COM12,COM13",
                         help="comma-separated PLAIN1,STA1,PLAIN2[,STA2] ports")
+    parser.add_argument("--extra-peers", default="",
+                        help="comma-separated MACs of extra on-air boards without serial capture (old firmware)")
     parser.add_argument("--windows", action="store_true",
                         help="open four console windows tailing the live logs")
     args = parser.parse_args()
 
-    global ROLES, PLAIN_ROLES, STA_ROLES
+    global ROLES, PLAIN_ROLES, STA_ROLES, EXTRA_PEERS
     p = [x.strip() for x in args.ports.split(",")]
     if len(p) not in (3, 4):
         parser.error("--ports needs 3 or 4 entries: PLAIN1,STA1,PLAIN2[,STA2]")
     ROLES = ALL_ROLES[:len(p)]
     PLAIN_ROLES = tuple(r[0] for r in ROLES if r[0].startswith("PLAIN"))
     STA_ROLES = tuple(r[0] for r in ROLES if r[0].startswith("STA"))
+    EXTRA_PEERS = tuple(x.strip().upper() for x in args.extra_peers.split(",") if x.strip())
     ports = {r[0]: p[i] for i, r in enumerate(ROLES)}
     logs = run_capture(args.minutes, args.log_dir, ports, args.windows)
     if logs is None:
