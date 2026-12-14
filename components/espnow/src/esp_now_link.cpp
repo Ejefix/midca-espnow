@@ -14,7 +14,7 @@
 namespace
 {
     // Broadcast-адрес [ESPNOW] кадр уходит всем в эфир.
-    constexpr uint8_t kBroadcastMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    constexpr uint8_t mBroadcastMac[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 } // namespace
 EspNowLink *EspNowLink::instance{nullptr};
 
@@ -112,7 +112,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
         return EspNowInitResult::WifiStartFailed;                                 // Возвращаем ошибку запуска
     }
 
-    err = esp_wifi_set_channel(kDefaultChannel, WIFI_SECOND_CHAN_NONE); // Устанавливаем канал ESP-NOW
+    err = esp_wifi_set_channel(mDefaultChannel, WIFI_SECOND_CHAN_NONE); // Устанавливаем канал ESP-NOW
 
     // Следим за подключением к точке доступа: от этого зависит источник канала.
     err = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &EspNowLink::onWifiEvent, this);
@@ -127,7 +127,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 
     if (err != ESP_OK) // Проверяем результат установки канала
     {
-        std::printf("[ESPNOW] esp_wifi_set_channel(%u): %s\n", static_cast<unsigned>(kDefaultChannel), esp_err_to_name(err)); // Выводим ошибку
+        std::printf("[ESPNOW] esp_wifi_set_channel(%u): %s\n", static_cast<unsigned>(mDefaultChannel), esp_err_to_name(err)); // Выводим ошибку
         return EspNowInitResult::WifiChannelFailed;                                                                                 // Возвращаем ошибку канала
     }
 
@@ -140,7 +140,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
     }
 
     esp_now_peer_info_t peer{};                    // Создаём описание широковещательного получателя
-    std::memcpy(peer.peer_addr, kBroadcastMac, 6); // Копируем широковещательный MAC-адрес
+    std::memcpy(peer.peer_addr, mBroadcastMac, 6); // Копируем широковещательный MAC-адрес
     peer.channel = 0;                             // 0 — текущий канал интерфейса (нужно для смены канала)
     peer.ifidx = WIFI_IF_STA;                      // Используем интерфейс Wi-Fi STA
     peer.encrypt = false;                          // Отключаем шифрование широковещательных пакетов
@@ -167,7 +167,7 @@ EspNowInitResult EspNowLink::init() // Инициализация ESP-NOW
 
     ready = true; // Отмечаем ESP-NOW как готовый
 
-    std::printf("[ESPNOW] готов, канал %u\n", static_cast<unsigned>(kDefaultChannel)); // Выводим сообщение об успехе
+    std::printf("[ESPNOW] готов, канал %u\n", static_cast<unsigned>(mDefaultChannel)); // Выводим сообщение об успехе
 
     return EspNowInitResult::Ok; // Возвращаем успешный результат
 }
@@ -181,7 +181,7 @@ uint8_t EspNowLink::channel() const
 {
     if (!ready)
     {
-        return kDefaultChannel; // Связь ещё не поднята
+        return mDefaultChannel; // Связь ещё не поднята
     }
 
     uint8_t primary = 0;                               // Первичный канал
@@ -189,7 +189,7 @@ uint8_t EspNowLink::channel() const
 
     if (esp_wifi_get_channel(&primary, &second) != ESP_OK)
     {
-        return kDefaultChannel; // Драйвер не ответил — отдаём свой
+        return mDefaultChannel; // Драйвер не ответил — отдаём свой
     }
 
     return primary; // Текущий канал: свой или выданный точкой доступа
@@ -197,7 +197,7 @@ uint8_t EspNowLink::channel() const
 
 uint8_t EspNowLink::channelDefault() const
 {
-    return kDefaultChannel;
+    return mDefaultChannel;
 }
 
 void EspNowLink::onWifiEvent(void *arg, esp_event_base_t, int32_t eventId, void *)
@@ -297,12 +297,12 @@ bool EspNowLink::disconnectFromAp()
 
 bool EspNowLink::send(const std::vector<uint8_t> &data)
 {
-    return sendTo(kBroadcastMac, data);
+    return sendTo(mBroadcastMac, data);
 }
 
 bool EspNowLink::sendTo(const uint8_t *mac, const std::vector<uint8_t> &data) // Отправка пакета
 {
-    if (!ready || mac == nullptr || data.empty() || data.size() > kMaxPayload) // Проверяем параметры
+    if (!ready || mac == nullptr || data.empty() || data.size() > mMaxPayload) // Проверяем параметры
     {
         return false; // Выходим при ошибке
     }
@@ -330,14 +330,14 @@ void EspNowLink::onReceive(const esp_now_recv_info_t *info, const uint8_t *data,
         return; // Выходим при ошибке
     }
 
-    if (dataLen <= 0 || dataLen > static_cast<int>(kMaxPayload)) // Проверяем размер пакета
+    if (dataLen <= 0 || dataLen > static_cast<int>(mMaxPayload)) // Проверяем размер пакета
     {
         return; // Выходим при ошибке
     }
 
     taskENTER_CRITICAL(&instance->mux); // Блокируем доступ к очереди
 
-    if (instance->count < kQueueSize) // Проверяем наличие свободного места
+    if (instance->count < mQueueSize) // Проверяем наличие свободного места
     {
         ReceivedFrame &slot = instance->queue[instance->head]; // Выбираем свободную ячейку
 
@@ -347,7 +347,7 @@ void EspNowLink::onReceive(const esp_now_recv_info_t *info, const uint8_t *data,
         slot.len = static_cast<uint8_t>(dataLen);                   // Сохраняем размер пакета
         std::memcpy(slot.data, data, static_cast<size_t>(dataLen)); // Копируем данные
 
-        instance->head = static_cast<uint8_t>((instance->head + 1) % kQueueSize); // Сдвигаем позицию записи
+        instance->head = static_cast<uint8_t>((instance->head + 1) % mQueueSize); // Сдвигаем позицию записи
         ++instance->count;                                                        // Увеличиваем количество пакетов
     }
 
@@ -369,7 +369,7 @@ std::vector<ReceivedFrame> EspNowLink::read()
             break;
         }
         slot = queue[tail];
-        tail = static_cast<uint8_t>((tail + 1) % kQueueSize);
+        tail = static_cast<uint8_t>((tail + 1) % mQueueSize);
         --count;
         taskEXIT_CRITICAL(&mux);
 

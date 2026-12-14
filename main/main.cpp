@@ -18,7 +18,7 @@
 namespace
 {
     // Core for the ESP-NOW manager tasks (0 or 1), given explicitly.
-    constexpr int kEspNowCore = 0;
+    constexpr int mEspNowCore = 0;
 
     // Свой deviceId: MAC как uint64 (little-endian), как в get_mac_ESP().
     uint64_t ownDeviceId()
@@ -33,7 +33,7 @@ extern "C" void app_main(void)
 {
     const uint64_t ownId = ownDeviceId();
 
-    uint8_t sig[ed25519API::kSignatureSize];
+    uint8_t sig[ed25519API::mSignatureSize];
 
     if (ed25519API::signature(sig) != Ed25519Result::Ok)
     {
@@ -63,7 +63,7 @@ extern "C" void app_main(void)
     std::printf("[ESPNOW] подпись верна для этой платы (deviceId = %llu)\n",
                 static_cast<unsigned long long>(ownId));
 
-    const EspNowInitResult net = espnowAPI::init(kEspNowCore);
+    const EspNowInitResult net = espnowAPI::init(mEspNowCore);
     if (net != EspNowInitResult::Ok)
     {
         std::printf("[ALERT ESPNOW] ESP-NOW init failed: %s\n", espNowInitResultText(net));
@@ -75,7 +75,7 @@ extern "C" void app_main(void)
         }
     }
 
-    std::printf("[ESPNOW] ready on core %d\n", kEspNowCore);
+    std::printf("[ESPNOW] ready on core %d\n", mEspNowCore);
 
     for (;;)
     {

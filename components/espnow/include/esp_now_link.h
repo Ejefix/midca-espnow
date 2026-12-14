@@ -23,7 +23,7 @@
  *  - read() забирает всё принятое с прошлого вызова.
  */
 // Предел полезной нагрузки ESP-NOW, байт.
-static constexpr size_t kMaxPayload = 250;
+static constexpr size_t mMaxPayload = 250;
 
 /*
  * ReceivedFrame — ПринятыйКадр.
@@ -36,7 +36,7 @@ struct ReceivedFrame
     uint8_t srcMac[6]{};         // MAC отправителя
     uint8_t dstMac[6]{};         // MAC получателя
     uint8_t len{};               // размер полезных данных
-    uint8_t data[kMaxPayload]{}; // полезные данные
+    uint8_t data[mMaxPayload]{}; // полезные данные
 };
 
 class EspNowLink
@@ -108,7 +108,7 @@ public:
 
 private:
     // Канал Wi-Fi по умолчанию: должен совпадать с каналом контроллера.
-    uint8_t kDefaultChannel = 7;
+    uint8_t mDefaultChannel = 7;
     // Колбэк [ESPNOW] складывает принятый кадр в очередь.
     static void onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int dataLen);
 
@@ -117,8 +117,8 @@ private:
 
     static EspNowLink *instance; // текущий объект для колбэка
 
-    static constexpr size_t kQueueSize = 15;
-    ReceivedFrame queue[kQueueSize]{};
+    static constexpr size_t mQueueSize = 15;
+    ReceivedFrame queue[mQueueSize]{};
     uint8_t head{0};
     uint8_t tail{0};
     uint8_t count{0};

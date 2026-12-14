@@ -43,8 +43,8 @@ private:
      */
     
     // --- разбор принятых кадров: begin() только диспетчер ---
-    static constexpr size_t kHeaderSize = 1 + sizeof(uint32_t); // команда + id
-    static constexpr size_t kPendingMax = 10;                   // сколько ID помним
+    static constexpr size_t mHeaderSize = 1 + sizeof(uint32_t); // команда + id
+    static constexpr size_t mPendingMax = 10;                   // сколько ID помним
 
     static uint32_t readRequestId(const ReceivedFrame &packet); // ID из шапки кадра
 

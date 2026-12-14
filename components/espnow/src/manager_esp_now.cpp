@@ -32,8 +32,8 @@ namespace
      * Потеря белого списка — недопустимое состояние. Функции, из которых
      * это происходит, не могут вернуть ошибку (void/bool), поэтому
      * прошивка аварийно останавливается. */
-    constexpr const char *kWlNamespace = "espnow";
-    constexpr const char *kWlKey = "whitelist";
+    constexpr const char *mWlNamespace = "espnow";
+    constexpr const char *mWlKey = "whitelist";
 
     [[noreturn]] void fatalStorage(const char *what)
     {
@@ -232,7 +232,7 @@ void ManagerEspNow::begin() // Диспетчер принятых кадров
             continue;
         }
 
-        if (packet.len < kHeaderSize) // Меньше шапки — не разобрать
+        if (packet.len < mHeaderSize) // Меньше шапки — не разобрать
         {
             continue;
         }
@@ -300,13 +300,13 @@ void ManagerEspNow::onRegisterRequest(const ReceivedFrame &packet, uint32_t id) 
 
     const uint64_t mac = get_mac_ESP(packet.srcMac);
 
-    if (packet.len < kHeaderSize + 64) // Нет подписи
+    if (packet.len < mHeaderSize + 64) // Нет подписи
     {
         return;
     }
 
     uint8_t signature[64]{};
-    std::memcpy(signature, packet.data + kHeaderSize, sizeof(signature));
+    std::memcpy(signature, packet.data + mHeaderSize, sizeof(signature));
 
     const unsigned ms = uptimeMs();
     char from[18]{};
@@ -344,7 +344,7 @@ void ManagerEspNow::onRegisterRequest(const ReceivedFrame &packet, uint32_t id) 
 
 void ManagerEspNow::onDiscoveryResponse(const ReceivedFrame &packet, uint32_t id) // Ответ на наш скан
 {
-    if (packet.len < kHeaderSize + 2) // Канал + источник канала
+    if (packet.len < mHeaderSize + 2) // Канал + источник канала
     {
         return;
     }
@@ -354,8 +354,8 @@ void ManagerEspNow::onDiscoveryResponse(const ReceivedFrame &packet, uint32_t id
         return;
     }
 
-    const uint8_t channel = packet.data[kHeaderSize];
-    const auto source = static_cast<ChannelSource>(packet.data[kHeaderSize + 1]);
+    const uint8_t channel = packet.data[mHeaderSize];
+    const auto source = static_cast<ChannelSource>(packet.data[mHeaderSize + 1]);
 
     const unsigned ms = uptimeMs();
     char from[18]{};
@@ -449,7 +449,7 @@ bool ManagerEspNow::isWhitelist(const uint8_t mac[6]) const
 void ManagerEspNow::trimPending()
 {
     taskENTER_CRITICAL(&mux);
-    while (requestId.size() > kPendingMax)
+    while (requestId.size() > mPendingMax)
     {
         requestId.pop_front();
     }
@@ -532,7 +532,7 @@ uint32_t ManagerEspNow::hashCommandId() const
 bool ManagerEspNow::loadWhitelist() // Читаем белый список из NVS
 {
     nvs_handle_t handle{};
-    esp_err_t err = nvs_open(kWlNamespace, NVS_READONLY, &handle);
+    esp_err_t err = nvs_open(mWlNamespace, NVS_READONLY, &handle);
 
     if (err == ESP_ERR_NVS_NOT_FOUND)
     {
@@ -546,7 +546,7 @@ bool ManagerEspNow::loadWhitelist() // Читаем белый список из
     }
 
     size_t size = 0;
-    err = nvs_get_blob(handle, kWlKey, nullptr, &size);
+    err = nvs_get_blob(handle, mWlKey, nullptr, &size);
 
     if (err == ESP_ERR_NVS_NOT_FOUND)
     {
@@ -574,7 +574,7 @@ bool ManagerEspNow::loadWhitelist() // Читаем белый список из
 
     if (!macs.empty())
     {
-        err = nvs_get_blob(handle, kWlKey, macs.data(), &size);
+        err = nvs_get_blob(handle, mWlKey, macs.data(), &size);
         if (err != ESP_OK)
         {
             printf("[ESPNOW] whitelist: nvs_get_blob: %s\n", esp_err_to_name(err));
@@ -598,7 +598,7 @@ bool ManagerEspNow::loadWhitelist() // Читаем белый список из
 bool ManagerEspNow::saveWhitelist() // Пишем белый список в NVS
 {
     nvs_handle_t handle{};
-    esp_err_t err = nvs_open(kWlNamespace, NVS_READWRITE, &handle);
+    esp_err_t err = nvs_open(mWlNamespace, NVS_READWRITE, &handle);
 
     if (err != ESP_OK)
     {
@@ -608,7 +608,7 @@ bool ManagerEspNow::saveWhitelist() // Пишем белый список в NVS
 
     const std::vector<uint64_t> macs(whitelist.begin(), whitelist.end());
 
-    err = nvs_set_blob(handle, kWlKey, macs.data(), macs.size() * sizeof(uint64_t));
+    err = nvs_set_blob(handle, mWlKey, macs.data(), macs.size() * sizeof(uint64_t));
     if (err == ESP_OK)
     {
         err = nvs_commit(handle);
