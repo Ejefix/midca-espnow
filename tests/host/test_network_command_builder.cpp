@@ -91,14 +91,14 @@ void testNetworkCommandBuilder()
     CHECK_EQ(whitelistRequest[0], uint8_t{5});
     CHECK_EQ(readId(whitelistRequest), 0x55667788u);
 
-    // WhitelistResponse: cmd(6) + id(4) + up to 20 non-zero MACs (8 bytes each).
-    uint64_t entries[NetworkCommandBuilder::mWhitelistBatchEntries]{};
-    entries[0] = 0x1122334455667788ULL;
-    entries[1] = 0xAABBCCDDEEFF0011ULL;
-    auto whitelistReply = NetworkCommandBuilder::whitelistResponse(0x0A0B0C0Du, entries);
-    CHECK_EQ(whitelistReply.size(), size_t{5 + 2 * 8});
-    CHECK_EQ(whitelistReply[0], uint8_t{6});
-    CHECK_EQ(readId(whitelistReply), 0x0A0B0C0Du);
+      // WhitelistResponse: cmd(6) + id(4) + non-zero MACs (8 bytes each) from a
+      // vector slice; the builder only sends [offset, offset + count).
+      CHECK_EQ(NetworkCommandBuilder::mWhitelistBatchEntries, size_t{150});
+      std::vector<uint64_t> entries{0x1122334455667788ULL, 0xAABBCCDDEEFF0011ULL};
+      auto whitelistReply = NetworkCommandBuilder::whitelistResponse(0x0A0B0C0Du, entries, 0, entries.size());
+      CHECK_EQ(whitelistReply.size(), size_t{5 + 2 * 8});
+      CHECK_EQ(whitelistReply[0], uint8_t{6});
+      CHECK_EQ(readId(whitelistReply), 0x0A0B0C0Du);
     uint64_t entry0 = 0;
     uint64_t entry1 = 0;
     std::memcpy(&entry0, whitelistReply.data() + 5, sizeof(entry0));
@@ -106,27 +106,44 @@ void testNetworkCommandBuilder()
     CHECK_EQ(entry0, 0x1122334455667788ULL);
     CHECK_EQ(entry1, 0xAABBCCDDEEFF0011ULL);
 
-    // Zero entries are skipped; a full batch carries all 20 MACs.
-    uint64_t sparse[NetworkCommandBuilder::mWhitelistBatchEntries]{};
-    sparse[0] = 0x0102030405060708ULL;
-    sparse[7] = 0x1112131415161718ULL;
-    auto sparseReply = NetworkCommandBuilder::whitelistResponse(7, sparse);
-    CHECK_EQ(sparseReply.size(), size_t{5 + 2 * 8});
-    CHECK_EQ(readId(sparseReply), 7u);
+      // Zero entries are skipped inside the slice.
+      std::vector<uint64_t> sparse(10, 0);
+      sparse[0] = 0x0102030405060708ULL;
+      sparse[7] = 0x1112131415161718ULL;
+      auto sparseReply = NetworkCommandBuilder::whitelistResponse(7, sparse, 0, sparse.size());
+      CHECK_EQ(sparseReply.size(), size_t{5 + 2 * 8});
+      CHECK_EQ(readId(sparseReply), 7u);
 
-    uint64_t full[NetworkCommandBuilder::mWhitelistBatchEntries]{};
-    for (size_t i = 0; i < NetworkCommandBuilder::mWhitelistBatchEntries; ++i)
-    {
-        full[i] = i + 1;
-    }
-    auto fullReply = NetworkCommandBuilder::whitelistResponse(9, full);
-    CHECK_EQ(fullReply.size(), size_t{5 + 20 * 8});
-    uint64_t lastEntry = 0;
-    std::memcpy(&lastEntry, fullReply.data() + 5 + 19 * 8, sizeof(lastEntry));
-    CHECK_EQ(lastEntry, uint64_t{20});
+      // 330 MACs split into 150 + 150 + 30, each frame built from a vector slice
+      // without copying the list into a temporary array.
+      std::vector<uint64_t> all;
+      all.reserve(330);
+      for (size_t i = 0; i < 330; ++i)
+      {
+          all.push_back(i + 1);
+      }
+      const size_t batch = NetworkCommandBuilder::mWhitelistBatchEntries;
+      auto first = NetworkCommandBuilder::whitelistResponse(9, all, 0, batch);
+      auto second = NetworkCommandBuilder::whitelistResponse(9, all, batch, batch);
+      auto third = NetworkCommandBuilder::whitelistResponse(9, all, 2 * batch, 30);
+      CHECK_EQ(first.size(), size_t{5 + 150 * 8});
+      CHECK_EQ(second.size(), size_t{5 + 150 * 8});
+      CHECK_EQ(third.size(), size_t{5 + 30 * 8});
+      uint64_t lastEntry = 0;
+      std::memcpy(&lastEntry, first.data() + 5 + 149 * 8, sizeof(lastEntry));
+      CHECK_EQ(lastEntry, uint64_t{150});
+      std::memcpy(&lastEntry, second.data() + 5, sizeof(lastEntry));
+      CHECK_EQ(lastEntry, uint64_t{151});
+      std::memcpy(&lastEntry, third.data() + 5 + 29 * 8, sizeof(lastEntry));
+      CHECK_EQ(lastEntry, uint64_t{330});
 
-    // id == 0 and an all-zero list produce no frame.
-    uint64_t empty[NetworkCommandBuilder::mWhitelistBatchEntries]{};
-    CHECK(NetworkCommandBuilder::whitelistResponse(0, entries).empty());
-    CHECK(NetworkCommandBuilder::whitelistResponse(1, empty).empty());
-}
+      // A slice larger than the batch, out-of-range slices, id == 0 and an
+      // all-zero slice produce no frame.
+      std::vector<uint64_t> zeros(10, 0);
+      CHECK(NetworkCommandBuilder::whitelistResponse(0, entries, 0, entries.size()).empty());
+      CHECK(NetworkCommandBuilder::whitelistResponse(1, zeros, 0, zeros.size()).empty());
+      CHECK(NetworkCommandBuilder::whitelistResponse(1, entries, 0, entries.size() + 1).empty());
+      CHECK(NetworkCommandBuilder::whitelistResponse(1, entries, entries.size(), 1).empty());
+      CHECK(NetworkCommandBuilder::whitelistResponse(1, all, 0, batch + 1).empty());
+      CHECK(NetworkCommandBuilder::whitelistResponse(1, all, 0, 0).empty());
+      }

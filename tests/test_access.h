@@ -19,10 +19,17 @@ public:
         ManagerEspNow::setScanInterval(ms);
     }
 
-    static void setWhitelistSyncInterval(uint32_t seconds)
-    {
-        ManagerEspNow::setWhitelistSyncInterval(seconds);
-    }
+      static void setWhitelistSyncInterval(uint32_t seconds)
+      {
+          ManagerEspNow::setWhitelistSyncInterval(seconds);
+      }
+
+      // Test-only: answer whitelist requests with a fixed constant list
+      // (nullptr/0 restores the live whitelist).
+      static void setWhitelistFixture(const uint64_t *list, size_t count)
+      {
+          ManagerEspNow::setWhitelistFixture(list, count);
+      }
 
     // Explicit scan trigger: the application never does this (scans are decided
     // automatically by ManagerChannelScan); tests use it to exercise scan execution.

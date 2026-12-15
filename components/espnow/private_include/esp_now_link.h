@@ -26,8 +26,8 @@
  *  - send() sends bytes over the air to everyone, sendTo() — to a specific device;
  *  - read() collects everything received since the previous call.
  */
-// ESP-NOW payload limit, bytes.
-static constexpr size_t mMaxPayload = 250;
+// ESP-NOW v2 payload limit, bytes (ESP_NOW_MAX_DATA_LEN_V2 = 1470).
+static constexpr size_t mMaxPayload = 1470;
 
 /*
  * ReceivedFrame — received frame.
@@ -39,7 +39,7 @@ struct ReceivedFrame
 {
   uint8_t srcMac[6]{};         // sender MAC
   uint8_t dstMac[6]{};         // receiver MAC
-  uint8_t len{};               // payload size
+  uint16_t len{};              // payload size (ESP-NOW v2 allows up to 1470 bytes)
   uint8_t data[mMaxPayload]{}; // payload data
 };
 

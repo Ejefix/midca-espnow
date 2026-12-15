@@ -47,17 +47,16 @@ namespace espnowAPI
     inline constexpr uint32_t channelTaskStack = 2048;  // change_channel
 
     /*
-     * Maximum whitelist entries: 200 MACs.
+     * Maximum whitelist entries: 1000 MACs.
      *
      * Heap memory (measurements at 50 / 500 / 2000 MAC):
      *   +10 whitelist entries ≈ +280 bytes of heap (≈28 B per entry: a std::set
      *   node + allocator overhead; measured: 50→500 = +12.6 KB, 500→2000 = +42.5 KB).
-     *   Saving to NVS additionally allocates a temporary std::vector snapshot:
-     *   8 B per entry (≈80 B per 10 entries), plus NVS buffers.
-     * 200 entries ≈ 5.6 KB of heap permanently; the NVS blob is 200 × 8 = 1600 B
-     * (fits into the standard 24 KB NVS partition).
+     *   Saving to SPIFFS additionally allocates a temporary std::vector snapshot:
+     *   8 B per entry (≈80 B per 10 entries), plus file buffers.
+     * 1000 entries ≈ 28 KB of heap permanently.
      */
-    inline constexpr uint32_t max_whitelist = 200;
+    inline constexpr uint32_t max_whitelist = 1000;
 
     /*
      * Bring up ESP-NOW (Wi-Fi STA + ESP-NOW) on the specified core.

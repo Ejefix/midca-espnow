@@ -62,8 +62,9 @@ class NetworkCommandBuilder
 public:
     NetworkCommandBuilder() = delete;
 
-    // Maximum number of MACs in one WhitelistResponse frame (20 × 8 = 160 bytes).
-    static constexpr size_t mWhitelistBatchEntries = 20;
+    // Maximum number of MACs in one WhitelistResponse frame (150 × 8 = 1200 bytes;
+    // with the 5-byte header = 1205 bytes, fits into ESP-NOW v2's 1470-byte payload).
+    static constexpr size_t mWhitelistBatchEntries = 150;
 
     // request — build a request frame (id — request identifier).
     static std::vector<uint8_t> request(NetworkCommand cmd, uint32_t id);
@@ -73,11 +74,17 @@ public:
     static std::vector<uint8_t> answer(NetworkCommand cmd, uint32_t id, uint8_t channel, ChannelSource source);
 
     /*
-     * whitelistResponse — one chunk of our whitelist:
-     *   header (cmd + id) + chunkIndex + chunkCount + count + count×uint64 + signature.
+     * whitelistResponse — one frame from a slice of the whitelist vector:
+     *   header (cmd + id) + count × uint64 (MACs).
+     * list is the whole vector; [offset, offset + count) is the part to send.
+     * The builder does not care how large list is — the caller controls the batch
+     * size (up to mWhitelistBatchEntries) and passes the slice by reference, so no
+     * temporary array/vector is allocated.
      */
     static std::vector<uint8_t> whitelistResponse(uint32_t id,
-                                                  const uint64_t list[mWhitelistBatchEntries]);
+                                                  const std::vector<uint64_t> &list,
+                                                  size_t offset,
+                                                  size_t count);
 
     // whitelistRequest — "give me your whitelist": header + device signature.
     static std::vector<uint8_t> whitelistRequest(uint32_t id);

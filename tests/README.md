@@ -64,10 +64,10 @@ Firmware behavior:
   nodes print `SPIFFS partition "spiffs" is not mounted; starting empty (RAM only)` on
   load and `... not saving (RAM only)` on save; nothing is written to flash. This is
   intentional so old files do not interfere between runs;
-* all nodes clear the whitelist once at startup, then **periodically before every
-  registration cycle** (every 120 s: `cycle: periodic whitelist cleared`), and
-  register for **30 s** at 25 s + n×120 s; the registration window uses the common
-  rendezvous channel 1, so boards on different channels can register;
+* all nodes clear the whitelist once at startup, then **once per hour**
+  (`cycle: periodic whitelist cleared`); registration is one **75 s** window per
+  5-minute slot at a **random** offset (0…225 s), not a fixed 30 s/120 s cycle; the
+  registration window uses the common rendezvous channel 1;
 * **STA boards**: connect to router `Asterix`/`09090909`; on link loss (router channel
   change, registration disconnect, router reboot) they call `esp_wifi_connect()`
   automatically and log `router reconnected` / `router channel changed: old -> new`;
@@ -78,16 +78,19 @@ Firmware behavior:
   (`channel = N (from router)`), switches to it and logs `scan done: channel=N` /
   `channel changed: old -> new`. There are no manual/periodic scans in the role
   firmware any more;
-* whitelist sync runs every 15 s (test period) using the new simple protocol (see
-  below); in RAM-only mode new MACs stay in `std::set` (no file/NVS writes);
+* whitelist sync runs every 15 s: one broadcast request, every whitelisted receiver
+  answers with broadcast frames; the role test uses the fixed 600-MAC fixture from
+  `tests/whitelist_fixture.h` so all boards exchange the same constant list; in
+  RAM-only mode new MACs stay in `std::set` (no file/NVS writes);
 * a **600 ms grace window** after the last scanned channel keeps the manager in
   `Scanning` so late discovery responses still take part in the channel choice.
 
-The analyzer supports 3 or 4 captured boards, expects
-`captured boards - 1 + extra peers` whitelist entries per node, checks registration,
-periodic clear, RAM-only warnings, whitelist sync (`TX list to`,
-`from … received/added/total`), STA reconnect/link loss, automatic PLAIN scans and
-channel catch-up. Examples:
+The analyzer supports 3 or 4 captured boards; in the fixture harness it expects
+`600 + captured boards - 1 + extra peers` whitelist entries per node (604 for four
+cabled boards + one on-air board), checks random registration, RAM-only warnings,
+broadcast whitelist sync (`TX list broadcast`, `from … received/added/total`), STA
+reconnect/link loss, automatic PLAIN scans and channel catch-up. `--minutes 0` runs
+until stopped. Historical examples:
 
 * 4 captured boards + 1 old-firmware board on air: **80 assertions**, see below;
 * 3 captured boards (no extra peer): **48 assertions**.
@@ -175,10 +178,10 @@ whitelist.
 * The sync task sends a request to every whitelisted peer every 30 min (15 s in
   tests) and does not wait for replies.
 * A responder snapshots its whitelist (mutex released before sending), splits it into
-  batches of 20 and sends each batch point-to-point to the requester. Every batch is a
+  batches of up to 150 and sends each batch point-to-point to the requester. Every batch is a
   separate frame with the same request id; missing frames are filled in the next round.
 * The requester merges each frame immediately into `std::set` (duplicates ignored),
-  skips its own MAC and zeros, caps at `max_whitelist` (200) and calls `saveWhitelist()`
+  skips its own MAC and zeros, caps at `max_whitelist` (1000) and calls `saveWhitelist()`
   when something was added. `saveWhitelist()` writes the SPIFFS file only if the
   application mounted it; otherwise it logs `not saving (RAM only)` and keeps the list
   in RAM.

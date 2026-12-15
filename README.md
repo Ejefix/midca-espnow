@@ -12,7 +12,7 @@ Part of the [MIDCA](https://midca.by/en/) project — open components of the MID
 - `espnowAPI::clearWhitelist()` — erase the whitelist.
 - `espnowAPI::setCountry("BY")` — 2.4 GHz country code (needed for channels 12/13).
 - Automatic channel scanning: `ManagerChannelScan` decides when a scan is needed, `ManagerEspNow` starts it; the application only observes the state returned by `begin()`.
-- Whitelist limit: up to 200 MAC addresses (`espnowAPI::max_whitelist`); the list is synchronized between registered peers and can optionally be persisted in a SPIFFS file when the application mounts SPIFFS.
+- Whitelist limit: up to 1000 MAC addresses (`espnowAPI::max_whitelist`); the list is synchronized between registered peers and can optionally be persisted in a SPIFFS file when the application mounts SPIFFS.
 - Boot self-check: `ed25519API::signature()` + `ed25519API::verify(ownId, sig)`.
   On mismatch it prints `[ALERT ESPNOW]` and stops — the firmware is for another board.
 
@@ -49,26 +49,29 @@ explicit scan.
 
 ## Whitelist exchange
 
-Protocol (commands 5 and 6; both sent **unicast**):
+Protocol (commands 5 and 6; both sent **broadcast**):
 
 - `WhitelistRequest (5)`: `cmd + id` (5 bytes). Deliberately unsigned; the receiver
   accepts it only from a MAC that is already in its whitelist.
-- `WhitelistResponse (6)`: `cmd + id + up to 20 non-zero MACs` (5 + 8 × N bytes, max
-  165 bytes). Frames are batched by 20 entries; there is no chunk metadata and no
+- `WhitelistResponse (6)`: `cmd + id + up to 150 non-zero MACs` (5 + 8 × N bytes, max
+  1205 bytes; fits ESP-NOW v2's 1470-byte payload). Frames are batched by 150 entries;
+  there is no chunk metadata and no
   signature (intentional simplification). A receiver accepts data only from a
   whitelisted sender and merges every frame immediately:
   - `std::set` removes duplicates; frames may be repeated, reordered or partially
     lost — a missing frame is filled by the next sync round;
   - the receiver's own MAC and zero entries are skipped; the list is capped at
-    `max_whitelist` (200);
+    `max_whitelist` (1000);
   - every merge that adds a MAC calls `saveWhitelist()`: if the application has
     mounted SPIFFS, the list is written to `/spiffs/whitelistEspNow.bin`; otherwise
     a warning is printed and the list stays in RAM only.
 
-Sync task: every 30 min (production; 15 s in tests) it snapshots the whitelist and
-sends a `WhitelistRequest` to each peer; it does not wait for responses. The response
-is built from a snapshot (whitelist mutex is released before sending), split into
-batches of 20 and sent point-to-point to the requester. A failed/low-rate SPIFFS save
+Sync task: every 30 min (production; 15 s in tests) it sends one **broadcast**
+`WhitelistRequest`; it does not wait for responses. Every whitelisted receiver answers
+with broadcast frames built from a snapshot (whitelist mutex is released before
+sending), split into batches of 150. The test harness can substitute a fixed
+600-MAC fixture for the snapshot (`EspNowTestAccess::setWhitelistFixture`); production
+uses the live whitelist. A failed/low-rate SPIFFS save
 (only when mounted) is retried every 10 s in `begin()` and once in the destructor
 (`whitelistDirty` + `whitelistRetryAtMs`).
 
@@ -90,7 +93,7 @@ The component **never mounts SPIFFS itself**. The application decides:
   `espnowAPI::init()`: `loadWhitelist()` reads `/spiffs/whitelistEspNow.bin`, and
   `saveWhitelist()` writes it after every added MAC, on `clearWhitelist()`, on retry
   and in the destructor. File format: `"WLST"` + version (1 B) + count (uint16) +
-  count × 6-byte MAC; at 200 entries the file is ~1.2 KB. A corrupt/incomplete file or
+  count × 6-byte MAC; at 1000 entries the file is ~6.0 KB. A corrupt/incomplete file or
   a missing file is reported as a warning and the list starts empty.
 * **SPIFFS not mounted**: the whitelist works in RAM only. `loadWhitelist()` prints
   `SPIFFS partition "spiffs" is not mounted; starting empty (RAM only)`;
@@ -162,7 +165,7 @@ namespace espnowAPI
     inline constexpr uint32_t scanTaskStack = 2048;      // NetworkScan + whitelist sync
     inline constexpr uint32_t registerTaskStack = 2048;  // RegisterTask
     inline constexpr uint32_t channelTaskStack = 2048;   // change_channel
-    inline constexpr uint32_t max_whitelist = 200;
+    inline constexpr uint32_t max_whitelist = 1000;
 
     EspNowInitResult init(int core);          // Wi-Fi STA + ESP-NOW on core 0/1
     EspNowState begin();                      // process frames, auto-scan, return state

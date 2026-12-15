@@ -93,23 +93,30 @@ std::vector<uint8_t> NetworkCommandBuilder::whitelistRequest(uint32_t id) // "Gi
 }
 
 std::vector<uint8_t> NetworkCommandBuilder::whitelistResponse(
-    uint32_t id, const uint64_t list[mWhitelistBatchEntries])
+    uint32_t id, const std::vector<uint64_t> &list, size_t offset, size_t count)
 {
     if (id == 0) // Reject a request without an identifier
     {
         return {};
     }
+    if ((count == 0) || (count > mWhitelistBatchEntries) ||
+        (offset > list.size()) || (count > (list.size() - offset)))
+    {
+        return {};
+    }
 
     std::vector<uint8_t> data = get_header(NetworkCommand::WhitelistResponse, id);
+    data.reserve(data.size() + count * sizeof(uint64_t));
     bool ok{false};
-    for (size_t i = 0; i < mWhitelistBatchEntries; ++i)
+    for (size_t i = 0; i < count; ++i)
     {
-        if (list[i] == 0)
+        const uint64_t mac = list[offset + i];
+        if (mac == 0)
         {
             continue;
         }
         ok = true;
-        const auto *bytes = reinterpret_cast<const uint8_t *>(&list[i]);
+        const auto *bytes = reinterpret_cast<const uint8_t *>(&mac);
         data.insert(data.end(), bytes, bytes + sizeof(uint64_t));
     }
     if (!ok)

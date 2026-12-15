@@ -550,7 +550,7 @@ void EspNowLink::onReceive(const esp_now_recv_info_t *info, const uint8_t *data,
             std::memcpy(slot.srcMac, info->src_addr, 6); // Copy the sender MAC
             std::memcpy(slot.dstMac, info->des_addr, 6); // Copy the receiver MAC
 
-            slot.len = static_cast<uint8_t>(dataLen);                   // Store the packet size
+            slot.len = static_cast<uint16_t>(dataLen);                  // Store the packet size
             std::memcpy(slot.data, data, static_cast<size_t>(dataLen)); // Copy the data
 
             self->head = static_cast<uint8_t>((self->head + 1) % mQueueSize); // Advance the write position

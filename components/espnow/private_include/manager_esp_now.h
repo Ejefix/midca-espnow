@@ -61,6 +61,9 @@ private:
   // Test/tuning hooks, not exposed through the public API.
   static void setWhitelistSyncInterval(uint32_t seconds);
   static void setScanInterval(uint32_t ms);
+  // Test-only: use a fixed constant list for WhitelistResponse snapshots
+  // (nullptr/0 = normal live whitelist). The pointer must stay valid while set.
+  static void setWhitelistFixture(const uint64_t *list, size_t count);
 
   // scanChannels — explicit scan request used by tests through EspNowTestAccess;
   // asks ManagerChannelScan whether scanning is allowed (isScan()), then startScan().
@@ -103,8 +106,10 @@ private:
   void onWhitelistResponse(const ReceivedFrame &packet, uint32_t id);
 
   // --- whitelist exchange ---
-  void requestWhitelistFrom(uint64_t peerId);
+  void broadcastWhitelistRequest();
   static std::atomic<uint32_t> mWhitelistSyncIntervalMs; // default 30 min
+  static const uint64_t *mTestWhitelistFixture;          // test-only fixed response list
+  static size_t mTestWhitelistFixtureCount;              // 0 = use the live whitelist
 
   /*
    * The whitelist is stored as a file on SPIFFS: /spiffs/whitelistEspNow.bin

@@ -14,7 +14,7 @@ void testConfig()
     CHECK_EQ(espnowAPI::scanTaskStack, uint32_t{2048});
     CHECK_EQ(espnowAPI::registerTaskStack, uint32_t{2048});
     CHECK_EQ(espnowAPI::channelTaskStack, uint32_t{2048});
-    CHECK_EQ(espnowAPI::max_whitelist, uint32_t{200});
+    CHECK_EQ(espnowAPI::max_whitelist, uint32_t{1000});
 
     CHECK(std::strcmp(espNowInitResultText(EspNowInitResult::Ok), "Ok") == 0);
     CHECK(std::strcmp(espNowInitResultText(EspNowInitResult::WhitelistSizeError), "WhitelistSizeError") == 0);

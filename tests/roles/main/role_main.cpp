@@ -1,10 +1,12 @@
 #include "espnow_api.h"
 #include "../../test_access.h"
+#include "../../whitelist_fixture.h"
 
 #include "esp_err.h"
 #include "esp_event.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_random.h"
 #include "esp_wifi.h"
 #include "nvs_flash.h"
 
@@ -47,9 +49,15 @@ namespace
     constexpr const char *mCountry = "BY";
     constexpr uint32_t mScanIntervalMs = 4000;      // discovery every 4 s; scan-needed = 12 s
     constexpr uint32_t mSyncIntervalSec = 15;
-    constexpr int mRegisterSec = 30;
-    constexpr uint32_t mCycleMs = 120000;
-    constexpr uint32_t mFirstRegisterMs = 25000;
+    // Test registration: one 75 s window per 5-minute slot, at a random offset
+    // inside the slot (0..225 s so the window fits before the next slot).
+    constexpr int mRegisterSec = 75;
+    constexpr uint32_t mRegisterWindowMs = 75000;
+    constexpr uint32_t mRegisterSlotMs = 300000;
+    constexpr uint32_t mRegisterMaxOffsetMs = mRegisterSlotMs - mRegisterWindowMs;
+    // Full whitelist clear: once per hour (the initial clear at boot stays).
+    constexpr uint32_t mWhitelistClearMs = 3600000;
+    constexpr uint32_t mFirstClearMs = mWhitelistClearMs;
 
     const char *gRole = "?";
     bool gStaRole = false;
@@ -58,6 +66,11 @@ namespace
     uint32_t nowMs()
     {
         return static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    }
+
+    uint32_t randomRegistrationOffset()
+    {
+        return esp_random() % (mRegisterMaxOffsetMs + 1u);
     }
 
     void logLine(const char *fmt, ...)
@@ -205,7 +218,13 @@ namespace
         bool wasConnected = connected;
         uint32_t nextReconnectAt = 0;
 
-        uint32_t nextRegisterAt = mFirstRegisterMs;
+        uint32_t registerSlotBase = nowMs();
+        uint32_t nextRegisterAt = registerSlotBase + randomRegistrationOffset();
+        uint32_t nextClearAt = mFirstClearMs;
+        logLine("register: window %d s once per %u s slot, next in %u s (random), clear every %u min",
+                mRegisterSec, static_cast<unsigned>(mRegisterSlotMs / 1000),
+                static_cast<unsigned>((nextRegisterAt - nowMs()) / 1000),
+                static_cast<unsigned>(mWhitelistClearMs / 60000));
         int previousState = -1;
         uint8_t lastStableChannel = currentChannel();
 
@@ -265,16 +284,32 @@ namespace
                     }
                 }
 
-                if (now >= nextRegisterAt)
+                if (now >= nextClearAt)
                 {
-                    /* Test mode: clear the whitelist periodically (each registration
-                     * cycle) so the list is rebuilt from scratch and cannot grow
-                     * across cycles. With SPIFFS not mounted it stays in RAM only. */
+                    /* Test mode: clear the whole whitelist once per hour. With
+                     * SPIFFS not mounted it stays in RAM only. */
                     espnowAPI::clearWhitelist();
                     logLine("cycle: periodic whitelist cleared");
+                    nextClearAt += mWhitelistClearMs;
+                }
+                if (now >= nextRegisterAt)
+                {
                     const EspNowInitResult rr = espnowAPI::registerESP(mRegisterSec);
                     logLine("cycle: register (%d s) -> %s", mRegisterSec, espNowInitResultText(rr));
-                    nextRegisterAt += mCycleMs;
+                    if (rr == EspNowInitResult::Ok)
+                    {
+                        registerSlotBase += mRegisterSlotMs;
+                        const uint32_t offset = randomRegistrationOffset();
+                        nextRegisterAt = registerSlotBase + offset;
+                        logLine("cycle: next registration offset %u s in 5-min slot, in %u s",
+                                static_cast<unsigned>(offset / 1000),
+                                static_cast<unsigned>((nextRegisterAt - now) / 1000));
+                    }
+                    else
+                    {
+                        nextRegisterAt = now + 5000;
+                        logLine("cycle: registration retry in 5 s");
+                    }
                 }
             }
 
@@ -302,7 +337,13 @@ namespace
         uint32_t lastStableChannel = currentChannel();
         logLine("channel: %u", static_cast<unsigned>(lastStableChannel));
 
-        uint32_t nextRegisterAt = mFirstRegisterMs;
+        uint32_t registerSlotBase = nowMs();
+        uint32_t nextRegisterAt = registerSlotBase + randomRegistrationOffset();
+        uint32_t nextClearAt = mFirstClearMs;
+        logLine("register: window %d s once per %u s slot, next in %u s (random), clear every %u min",
+                mRegisterSec, static_cast<unsigned>(mRegisterSlotMs / 1000),
+                static_cast<unsigned>((nextRegisterAt - nowMs()) / 1000),
+                static_cast<unsigned>(mWhitelistClearMs / 60000));
         int previousState = -1;
 
         for (;;)
@@ -331,13 +372,30 @@ namespace
 
             if (state == espnowAPI::EspNowState::Normal)
             {
-                if (now >= nextRegisterAt)
+                if (now >= nextClearAt)
                 {
                     espnowAPI::clearWhitelist();
                     logLine("cycle: periodic whitelist cleared");
+                    nextClearAt += mWhitelistClearMs;
+                }
+                if (now >= nextRegisterAt)
+                {
                     const EspNowInitResult rr = espnowAPI::registerESP(mRegisterSec);
                     logLine("cycle: register (%d s) -> %s", mRegisterSec, espNowInitResultText(rr));
-                    nextRegisterAt += mCycleMs;
+                    if (rr == EspNowInitResult::Ok)
+                    {
+                        registerSlotBase += mRegisterSlotMs;
+                        const uint32_t offset = randomRegistrationOffset();
+                        nextRegisterAt = registerSlotBase + offset;
+                        logLine("cycle: next registration offset %u s in 5-min slot, in %u s",
+                                static_cast<unsigned>(offset / 1000),
+                                static_cast<unsigned>((nextRegisterAt - now) / 1000));
+                    }
+                    else
+                    {
+                        nextRegisterAt = now + 5000;
+                        logLine("cycle: registration retry in 5 s");
+                    }
                 }
             }
 
@@ -356,6 +414,11 @@ extern "C" void app_main(void)
     // Test-only overrides of the internal timers (not part of the public API).
     EspNowTestAccess::setScanInterval(mScanIntervalMs);
     EspNowTestAccess::setWhitelistSyncInterval(mSyncIntervalSec);
+    // Fixed common whitelist list from tests/whitelist_fixture.h: every board
+    // answers with the same 600 MACs so whitelist sync is deterministic.
+    EspNowTestAccess::setWhitelistFixture(kWhitelistFixture, kWhitelistFixtureCount);
+    std::printf("[ROLE] fixed whitelist fixture: %zu MACs\n", kWhitelistFixtureCount);
+    std::fflush(stdout);
 
     gRole = detectRole();
     gStaRole = (std::strcmp(gRole, "STA1") == 0) || (std::strcmp(gRole, "STA2") == 0);

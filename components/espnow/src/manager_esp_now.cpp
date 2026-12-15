@@ -43,6 +43,8 @@ constexpr uint8_t mWlVersion = 1;
 
 std::atomic<uint32_t> ManagerEspNow::mWhitelistSyncIntervalMs{30u * 60u * 1000u};
 std::atomic<uint32_t> ManagerEspNow::mScanIntervalMs{60000u};
+const uint64_t *ManagerEspNow::mTestWhitelistFixture = nullptr;
+size_t ManagerEspNow::mTestWhitelistFixtureCount = 0;
 ManagerEspNow *ManagerEspNow::mActive = nullptr;
 
 void ManagerEspNow::setScanInterval(uint32_t ms)
@@ -675,11 +677,29 @@ void ManagerEspNow::setWhitelistSyncInterval(uint32_t seconds)
     mWhitelistSyncIntervalMs.store(seconds * 1000u);
 }
 
+void ManagerEspNow::setWhitelistFixture(const uint64_t *list, size_t count)
+{
+    mTestWhitelistFixture = list;
+    mTestWhitelistFixtureCount = (list != nullptr) ? count : 0;
+}
+
 void ManagerEspNow::onWhitelistRequest(const ReceivedFrame &packet, uint32_t id)
 {
-    /* Snapshot under the lock, send without it: sending up to ten frames must not
+    /* Snapshot under the lock, send without it: sending up to seven frames must not
      * block registration, whitelist changes or the sync task. */
     std::vector<uint64_t> snapshot;
+    const uint64_t *fixture = mTestWhitelistFixture;
+    const size_t fixtureCount = mTestWhitelistFixtureCount;
+    if ((fixture != nullptr) && (fixtureCount > 0))
+    {
+        /* Test-only: every board answers with the same fixed list so the
+         * whitelist exchange is deterministic and all boards converge to it. */
+        snapshot.assign(fixture, fixture + fixtureCount);
+        const unsigned ms = uptimeMs();
+        ESPNOW_LOGF("[ESPNOW %u.%03u] whitelist sync: fixed fixture snapshot -> %zu addresses\n",
+                    ms / 1000, ms % 1000, snapshot.size());
+    }
+    else
     {
         std::lock_guard<std::mutex> lock(whitelistMutex);
         snapshot.assign(whitelist.begin(), whitelist.end());
@@ -690,42 +710,40 @@ void ManagerEspNow::onWhitelistRequest(const ReceivedFrame &packet, uint32_t id)
         return;
     }
 
-    if (!link.addUnicastPeer(packet.srcMac))
-    {
-        char to[18]{};
-        ESPNOW_LOGF("[ESPNOW] whitelist sync: cannot add peer %s for response\n",
-                    macText(packet.srcMac, to));
-        return;
-    }
-
     {
         const unsigned ms = uptimeMs();
-        char to[18]{};
-        ESPNOW_LOGF("[ESPNOW %u.%03u] whitelist sync: TX list to %s, %zu addresses\n",
-                    ms / 1000, ms % 1000, macText(packet.srcMac, to), snapshot.size());
+        char from[18]{};
+        ESPNOW_LOGF("[ESPNOW %u.%03u] whitelist sync: TX list broadcast (request from %s), %zu addresses\n",
+                    ms / 1000, ms % 1000, macText(packet.srcMac, from), snapshot.size());
     }
 
     constexpr size_t kBatch = NetworkCommandBuilder::mWhitelistBatchEntries;
-    uint64_t list[kBatch]{};
-    size_t counter{0};
-    for (uint64_t mac : snapshot)
+    const size_t frames = (snapshot.size() + kBatch - 1) / kBatch;
+    size_t frameIndex = 0;
+    for (size_t offset = 0; offset < snapshot.size(); offset += kBatch)
     {
-        if (counter == kBatch)
+        const size_t count = std::min(kBatch, snapshot.size() - offset);
+        auto data = NetworkCommandBuilder::whitelistResponse(id, snapshot, offset, count);
+        if (data.empty())
         {
-            auto data = NetworkCommandBuilder::whitelistResponse(id, list);
-            link.sendTo(packet.srcMac, data);
-            std::fill(std::begin(list), std::end(list), 0);
-            counter = 0;
+            ESPNOW_LOGF("[ESPNOW] whitelist sync: response frame %zu/%zu not built\n",
+                        frameIndex + 1, frames);
+            ++frameIndex;
+            continue;
         }
-        list[counter++] = mac;
-    }
-    if (counter != 0)
-    {
-        auto data = NetworkCommandBuilder::whitelistResponse(id, list);
-        link.sendTo(packet.srcMac, data);
+        const unsigned ms = uptimeMs();
+        ESPNOW_LOGF("[ESPNOW %u.%03u] whitelist sync: TX list broadcast, frame %zu/%zu, %zu addresses, %zu bytes\n",
+                    ms / 1000, ms % 1000,
+                    frameIndex + 1, frames, count, data.size());
+        if (!link.send(data))
+        {
+            ESPNOW_LOGF("[ESPNOW] whitelist sync: response frame %zu/%zu not sent\n",
+                        frameIndex + 1, frames);
+        }
+        ++frameIndex;
     }
 
-    /* The peer stays in the last-5 buffer; adding new peers evicts it automatically. */
+    /* Responses are broadcast; the requester is not added to the unicast peer cache. */
 }
 
 void ManagerEspNow::onWhitelistResponse(const ReceivedFrame &packet, uint32_t id)
@@ -782,27 +800,23 @@ void ManagerEspNow::onWhitelistResponse(const ReceivedFrame &packet, uint32_t id
                 ms / 1000, ms % 1000, macText(packet.srcMac, from), received, added, total);
 }
 
-void ManagerEspNow::requestWhitelistFrom(uint64_t peerId)
+void ManagerEspNow::broadcastWhitelistRequest()
 {
-    uint8_t peerMac[6]{};
-    std::memcpy(peerMac, &peerId, sizeof(peerMac));
-    char to[18]{};
-
     const uint32_t id = hashCommandId();
     auto data = NetworkCommandBuilder::whitelistRequest(id);
     if (!link.isReady() || data.empty())
     {
-        ESPNOW_LOGF("[ESPNOW] whitelist sync: cannot build/send request to %s\n", macText(peerMac, to));
+        ESPNOW_LOGF("[ESPNOW] whitelist sync: cannot build/send broadcast request\n");
         return;
     }
 
     const unsigned ms = uptimeMs();
-    ESPNOW_LOGF("[ESPNOW %u.%03u] whitelist sync: TX request to %s, req=%u, channel %u\n",
-                ms / 1000, ms % 1000, macText(peerMac, to), static_cast<unsigned>(id),
+    ESPNOW_LOGF("[ESPNOW %u.%03u] whitelist sync: TX broadcast request, req=%u, channel %u\n",
+                ms / 1000, ms % 1000, static_cast<unsigned>(id),
                 static_cast<unsigned>(link.channel()));
-    if (!link.sendTo(peerMac, data))
+    if (!link.send(data))
     {
-        ESPNOW_LOGF("[ESPNOW] whitelist sync: request to %s not sent\n", macText(peerMac, to));
+        ESPNOW_LOGF("[ESPNOW] whitelist sync: broadcast request not sent\n");
     }
 }
 
@@ -839,37 +853,19 @@ void ManagerEspNow::whitelistSyncTask(void *arg)
             break;
         }
 
-        std::vector<uint64_t> peers;
+        size_t peers = 0;
         {
             std::lock_guard<std::mutex> lock(self->whitelistMutex);
-            peers.assign(self->whitelist.begin(), self->whitelist.end());
+            peers = self->whitelist.size();
         }
 
-        if (!peers.empty())
+        /* One broadcast request per round; every whitelisted receiver answers
+         * with a broadcast whitelist response. No point-to-point loop. */
+        if (peers != 0)
         {
             ESPNOW_LOGF("[ESPNOW] whitelist sync: start round, %zu peer(s), channel %u\n",
-                        peers.size(), static_cast<unsigned>(self->link.channel()));
-        }
-
-        for (uint64_t peer : peers)
-        {
-            if (!self->running.load())
-            {
-                break;
-            }
-            if (self->status.load() == Mode::Scanning)
-            {
-                ESPNOW_LOGF("[ESPNOW] whitelist sync: channel scan started, round will be retried later\n");
-                break;
-            }
-            if (!self->link.isReady())
-            {
-                break;
-            }
-
-            self->requestWhitelistFrom(peer);
-            // Responses are merged chunk-by-chunk in onWhitelistResponse(); no waiting.
-            vTaskDelay(pdMS_TO_TICKS(10));
+                        peers, static_cast<unsigned>(self->link.channel()));
+            self->broadcastWhitelistRequest();
         }
 
         if (self->running.load())

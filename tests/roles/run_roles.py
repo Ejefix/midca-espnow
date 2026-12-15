@@ -14,8 +14,12 @@ when the timer expires without peer replies, and they learn the new channel from
 whitelisted STA peers' discovery responses (source = AccessPoint). The analyzer checks
 that both PLAIN boards catch up with every router channel change observed in the run.
 
-Whitelist sync sends up to 20 MACs per frame (no chunks/signature); every frame is
-merged immediately and duplicates are ignored.
+Whitelist sync is broadcast in both directions: the request is one broadcast frame;
+every whitelisted receiver answers with 600-MAC test fixture frames (150 MACs /
+1205 bytes each). Every frame is merged immediately and duplicates are ignored.
+
+Role timing: one 75 s registration window per 5-minute slot at a random offset;
+the full whitelist is cleared once per hour (plus the initial clear at boot).
 
 An optional extra on-air board (old firmware, no serial capture) can be passed with
 --extra-peers; it participates in registration/whitelist, so the expected whitelist
@@ -167,11 +171,18 @@ def run_capture(minutes, log_dir, ports, windows):
     print("resetting boards: " + ", ".join("%s=%s" % (r.role, r.port) for r in readers))
     reset_all(readers)
     started = time.time()
-    end = started + minutes * 60.0
-    while time.time() < end:
-        time.sleep(min(5.0, max(0.0, end - time.time())))
+    unlimited = minutes <= 0
+    end = None if unlimited else started + minutes * 60.0
+    while unlimited or (time.time() < end):
+        if unlimited:
+            time.sleep(5.0)
+        else:
+            time.sleep(min(5.0, max(0.0, end - time.time())))
         elapsed = int(time.time() - started)
-        print("  ... %d/%d s" % (elapsed, int(minutes * 60)), flush=True)
+        if unlimited:
+            print("  ... %d s (unlimited)" % elapsed, flush=True)
+        else:
+            print("  ... %d/%d s" % (elapsed, int(minutes * 60)), flush=True)
 
     for r in readers:
         r.stop_event.set()
@@ -337,11 +348,11 @@ def analyze(logs):
         check(not CRASH_RE.search(text), "%s: no panic/crash" % role)
         check(has(role, r"espnowAPI::init: Ok"), "%s: espnow init succeeds" % role)
         check(has(role, r"initial whitelist cleared"), "%s: initial whitelist cleared" % role)
-        check(has(role, r"cycle: register \(30 s\) -> Ok"), "%s: 30 s registration starts" % role)
-        check(has(role, r"cycle: periodic whitelist cleared"),
-              "%s: whitelist is cleared before the next registration cycle" % role)
+        check(has(role, r"register: window 75 s once per 300 s slot"),
+              "%s: random 75 s registration schedule is active" % role)
+        check(has(role, r"cycle: register \(75 s\) -> Ok"), "%s: 75 s registration starts" % role)
         check(has(role, r"state: Registering"), "%s: registration window opened" % role)
-        expected_wl = len(ROLES) - 1 + len(EXTRA_PEERS)
+        expected_wl = 600 + len(ROLES) - 1 + len(EXTRA_PEERS)
         check(has(role, r'SPIFFS partition "spiffs" is not mounted'),
               "%s: development mode works in RAM (SPIFFS not mounted)" % role)
         check(has(role, r"not saving \(RAM only\)"),
@@ -351,8 +362,8 @@ def analyze(logs):
         check(not has(role, r"whitelist saved to SPIFFS"),
               "%s: nothing is written to SPIFFS in development mode" % role)
         check(has(role, r"whitelist sync: start round"), "%s: whitelist sync rounds run" % role)
-        check(has(role, r"whitelist sync: TX list to "),
-              "%s: responds with its whitelist to sync requests" % role)
+        check(has(role, r"whitelist sync: TX list broadcast"),
+              "%s: responds with a broadcast whitelist to sync requests" % role)
         check(has(role, r"whitelist sync: from \S+: received \d+, added \d+, total \d+"),
               "%s: merges a received whitelist frame" % role)
 
@@ -362,7 +373,7 @@ def analyze(logs):
         check(has(role, r"router reconnected: channel=\d+"),
               "%s: automatically reconnected to the router" % role)
         check(has(role, r"router link lost, reconnecting"), "%s: detected router link loss" % role)
-        check(has(role, r"cycle: register \(30 s\) -> Ok"), "%s: registration cycle runs" % role)
+        check(has(role, r"cycle: register \(75 s\) -> Ok"), "%s: registration cycle runs" % role)
         check(not has(role, r"channel is set by the AP"),
               "%s: does not try to change the channel while connected to the router" % role)
     for role in PLAIN_ROLES:
@@ -392,7 +403,8 @@ def analyze(logs):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--minutes", type=float, default=60.0, help="capture duration in minutes")
+    parser.add_argument("--minutes", type=float, default=60.0,
+                        help="capture duration in minutes; 0 = unlimited until stopped")
     parser.add_argument("--log-dir", default=os.path.join(os.path.expanduser("~"), "roles_logs"))
     parser.add_argument("--ports", default="COM11,COM12,COM13",
                         help="comma-separated PLAIN1,STA1,PLAIN2[,STA2] ports")

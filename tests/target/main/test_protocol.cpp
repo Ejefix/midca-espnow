@@ -94,10 +94,9 @@ void testProtocol()
     CHECK_EQ(whitelistRequest[0], uint8_t{5});
     CHECK_EQ(readId(whitelistRequest), 0x55667788u);
 
-    uint64_t entries[NetworkCommandBuilder::mWhitelistBatchEntries]{};
-    entries[0] = 0x1122334455667788ULL;
-    entries[1] = 0xAABBCCDDEEFF0011ULL;
-    auto whitelistReply = NetworkCommandBuilder::whitelistResponse(0x0A0B0C0Du, entries);
+    CHECK_EQ(NetworkCommandBuilder::mWhitelistBatchEntries, size_t{150});
+    std::vector<uint64_t> entries{0x1122334455667788ULL, 0xAABBCCDDEEFF0011ULL};
+    auto whitelistReply = NetworkCommandBuilder::whitelistResponse(0x0A0B0C0Du, entries, 0, entries.size());
     CHECK_EQ(whitelistReply.size(), size_t{5 + 2 * 8});
     CHECK_EQ(whitelistReply[0], uint8_t{6});
     CHECK_EQ(readId(whitelistReply), 0x0A0B0C0Du);
@@ -108,7 +107,8 @@ void testProtocol()
     CHECK_EQ(entry0, 0x1122334455667788ULL);
     CHECK_EQ(entry1, 0xAABBCCDDEEFF0011ULL);
 
-    uint64_t empty[NetworkCommandBuilder::mWhitelistBatchEntries]{};
-    CHECK(NetworkCommandBuilder::whitelistResponse(0, entries).empty());
-    CHECK(NetworkCommandBuilder::whitelistResponse(1, empty).empty());
+    std::vector<uint64_t> empty;
+    CHECK(NetworkCommandBuilder::whitelistResponse(0, entries, 0, entries.size()).empty());
+    CHECK(NetworkCommandBuilder::whitelistResponse(1, empty, 0, 0).empty());
+    CHECK(NetworkCommandBuilder::whitelistResponse(1, entries, 0, entries.size() + 1).empty());
 }
